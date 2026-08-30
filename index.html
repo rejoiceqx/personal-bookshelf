@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="个人阅读角落：管理你的实体书与电子书">
+  <title>我的阅读角落</title>
+  <link rel="stylesheet" href="style.css?v=20260830">
+</head>
+<body>
+  <!-- 自定义壁纸层（设置了壁纸时显示） -->
+  <div class="wallpaper" id="wallpaperLayer" hidden>
+    <div class="wallpaper-img" id="wallpaperImg"></div>
+    <div class="wallpaper-veil"></div>
+  </div>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <h1 class="logo">我的阅读角落</h1>
+
+      <div class="search-box">
+        <span class="search-icon" aria-hidden="true">🔍</span>
+        <input type="search" id="searchInput" placeholder="搜索书名或作者…" autocomplete="off">
+      </div>
+
+      <div class="header-actions">
+        <button class="icon-btn" id="exportBtn" type="button" title="导出数据（JSON）" aria-label="导出数据">⤓</button>
+        <button class="icon-btn" id="importBtn" type="button" title="导入数据（JSON）" aria-label="导入数据">⤒</button>
+        <input type="file" id="importInput" accept=".json,application/json" hidden>
+        <button class="icon-btn" id="settingsBtn" type="button" title="外观设置" aria-label="外观设置">⚙</button>
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="切换深浅色模式">🌙</button>
+        <button class="btn btn-primary" id="addBookBtn" type="button">＋ 添加书籍</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="toolbar">
+      <div class="filter-groups">
+        <div class="filter-pills" id="filterPills" role="tablist" aria-label="筛选书籍">
+          <button class="pill active" type="button" data-filter="all">全部</button>
+          <button class="pill" type="button" data-filter="physical">实体书</button>
+          <button class="pill" type="button" data-filter="ebook">电子书</button>
+          <button class="pill" type="button" data-filter="unread">未读</button>
+          <button class="pill" type="button" data-filter="reading">在读</button>
+          <button class="pill" type="button" data-filter="read">已读</button>
+        </div>
+        <div class="tag-filters" id="tagFilters" hidden></div>
+      </div>
+      <div class="toolbar-right">
+        <span class="result-count" id="resultCount"></span>
+        <button class="btn btn-ghost toolbar-mini" id="statsBtn" type="button">统计</button>
+        <button class="btn btn-ghost toolbar-mini" id="batchToggleBtn" type="button" aria-pressed="false">多选</button>
+        <select class="view-select" id="seriesSelect" title="按系列筛选">
+          <option value="">全部系列</option>
+        </select>
+        <button class="icon-btn view-btn" id="seriesInfoBtn" type="button" title="系列详情" aria-label="系列详情" hidden>ⓘ</button>
+        <div class="view-controls">
+          <select class="view-select" id="viewSelect" title="自定义视图">
+            <option value="">自定义视图</option>
+          </select>
+          <button class="icon-btn view-btn" id="viewSaveBtn" type="button" title="把当前筛选保存为视图" aria-label="保存视图">✚</button>
+          <button class="icon-btn view-btn" id="viewDeleteBtn" type="button" title="删除选中的视图" aria-label="删除视图">−</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="grid" id="grid" aria-label="书籍列表"></section>
+
+    <div class="empty-state" id="emptyState" hidden></div>
+  </main>
+
+  <!-- 添加 / 编辑书籍弹窗 -->
+  <div class="modal-overlay" id="bookModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <h2 id="modalTitle">添加书籍</h2>
+        <button class="icon-btn" id="modalCloseBtn" type="button" aria-label="关闭">✕</button>
+      </div>
+
+      <form id="bookForm" novalidate>
+        <div class="form-row cover-row">
+          <div class="cover-preview" id="coverPreview"></div>
+          <div class="cover-actions">
+            <input type="file" id="coverInput" accept="image/*" hidden>
+            <button class="btn btn-secondary" id="uploadCoverBtn" type="button">上传封面</button>
+            <button class="btn btn-ghost" id="removeCoverBtn" type="button" hidden>移除封面</button>
+            <p class="cover-hint">可选，支持 JPG / PNG<br>上传后自动压缩保存</p>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label for="titleInput">书名 <span class="required">*</span></label>
+          <input type="text" id="titleInput" maxlength="120" placeholder="请输入书名">
+        </div>
+
+        <div class="form-row two-col">
+          <div>
+            <label for="authorInput">作者</label>
+            <input type="text" id="authorInput" maxlength="80" placeholder="作者姓名">
+          </div>
+          <div>
+            <label for="publisherInput">出版社</label>
+            <input type="text" id="publisherInput" maxlength="80" placeholder="出版社名称">
+          </div>
+        </div>
+
+        <div class="form-row two-col">
+          <div>
+            <label for="purchaseDateInput">购买日期</label>
+            <input type="date" id="purchaseDateInput">
+          </div>
+          <div>
+            <label for="typeInput">类型</label>
+            <select id="typeInput">
+              <option value="physical">实体书</option>
+              <option value="ebook">电子书</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row two-col">
+          <div>
+            <label for="statusInput">阅读状态</label>
+            <select id="statusInput">
+              <option value="unread">未读</option>
+              <option value="reading">在读</option>
+              <option value="read">已读</option>
+            </select>
+          </div>
+          <div>
+            <label>评分</label>
+            <div class="star-rating" id="starRating" title="点击评分，再次点击同一颗星可清除">
+              <button type="button" class="star-btn" data-value="1" aria-label="1 星">★</button>
+              <button type="button" class="star-btn" data-value="2" aria-label="2 星">★</button>
+              <button type="button" class="star-btn" data-value="3" aria-label="3 星">★</button>
+              <button type="button" class="star-btn" data-value="4" aria-label="4 星">★</button>
+              <button type="button" class="star-btn" data-value="5" aria-label="5 星">★</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row three-col">
+          <div>
+            <label for="progressTypeInput">进度类型</label>
+            <select id="progressTypeInput">
+              <option value="percent">百分比</option>
+              <option value="page">页数</option>
+              <option value="custom">自定义</option>
+            </select>
+          </div>
+          <div>
+            <label for="progressValueInput">当前进度</label>
+            <input type="number" id="progressValueInput" min="0" max="1000000" placeholder="如 45">
+          </div>
+          <div>
+            <label for="progressTotalInput">总量</label>
+            <input type="number" id="progressTotalInput" min="0" max="1000000" placeholder="如 100">
+          </div>
+        </div>
+        <div class="form-row" id="progressUnitRow" hidden>
+          <label for="progressUnitInput">自定义单位</label>
+          <input type="text" id="progressUnitInput" maxlength="6" placeholder="如 章 / 集 / 首">
+        </div>
+
+        <div class="form-row">
+          <label for="seriesSelectInput">系列</label>
+          <select id="seriesSelectInput"></select>
+          <input type="text" id="newSeriesInput" class="confirm-input" maxlength="40" placeholder="新系列名称" hidden>
+        </div>
+
+        <div class="form-row">
+          <label for="tagInput">标签</label>
+          <div class="tag-input-box" id="tagBox">
+            <span class="tag-chips" id="tagChips"></span>
+            <input type="text" id="tagInput" maxlength="12" placeholder="输入标签后回车，如：小说">
+          </div>
+          <div class="tag-suggest" id="tagSuggest" hidden></div>
+        </div>
+
+        <div class="form-row">
+          <label for="notesInput">备注</label>
+          <textarea id="notesInput" rows="3" maxlength="500" placeholder="读书笔记、书摘、想说的话…"></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn btn-ghost" id="cancelBtn" type="button">取消</button>
+          <button class="btn btn-primary" id="saveBtn" type="submit">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 书籍详情弹窗 -->
+  <div class="modal-overlay" id="detailModal" hidden>
+    <div class="modal modal-detail" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+      <div class="modal-header">
+        <h2 id="detailTitle">书籍详情</h2>
+        <button class="icon-btn" id="detailCloseBtn" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="detail-body" id="detailBody"></div>
+      <div class="detail-progress-edit" id="detailProgressEdit">
+        <div class="detail-record-row">
+          <label for="detailStatusSelect">阅读状态</label>
+          <select id="detailStatusSelect">
+            <option value="unread">未读</option>
+            <option value="reading">在读</option>
+            <option value="read">已读</option>
+          </select>
+        </div>
+        <div class="detail-record-row">
+          <label>阅读进度 <span class="range-value" id="detailProgressPct"></span></label>
+          <div class="progress-edit-row">
+            <select id="detailProgressType" aria-label="进度类型">
+              <option value="percent">百分比</option>
+              <option value="page">页数</option>
+              <option value="custom">自定义</option>
+            </select>
+            <input type="number" id="detailProgressValue" min="0" max="1000000" placeholder="进度" aria-label="当前进度">
+            <span class="progress-sep">/</span>
+            <input type="number" id="detailProgressTotal" min="0" max="1000000" placeholder="总量" aria-label="进度总量">
+            <input type="text" id="detailProgressUnit" maxlength="6" placeholder="单位" aria-label="自定义单位" hidden>
+          </div>
+        </div>
+      </div>
+      <div class="detail-notes">
+        <div class="detail-notes-head">
+          <label for="detailNotesInput">我的想法</label>
+          <div class="md-toggle">
+            <button class="md-tab active" id="mdEditTab" type="button">编辑</button>
+            <button class="md-tab" id="mdPreviewTab" type="button">预览</button>
+          </div>
+        </div>
+        <textarea id="detailNotesInput" rows="4" maxlength="500" placeholder="随手记点想法、书摘、灵感…&#10;支持 # 标题、- 列表、**粗体**、[链接](网址)"></textarea>
+        <div class="md-preview" id="mdPreview" hidden></div>
+        <div class="detail-actions">
+          <button class="btn btn-ghost" id="detailEditBtn" type="button">编辑书籍</button>
+          <button class="btn btn-primary" id="detailSaveNotesBtn" type="button">保存修改</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 删除确认弹窗 -->
+  <div class="modal-overlay" id="confirmModal" hidden>
+    <div class="modal modal-sm confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <h2 id="confirmTitle">确认操作</h2>
+      <p id="confirmText"></p>
+      <input type="text" class="confirm-input" id="confirmInput" maxlength="30" hidden>
+      <div class="modal-footer" id="confirmButtons"></div>
+    </div>
+  </div>
+
+  <!-- 外观设置弹窗 -->
+  <div class="modal-overlay" id="settingsModal" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-header">
+        <h2 id="settingsTitle">外观设置</h2>
+        <button class="icon-btn" id="settingsCloseBtn" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="settings-body">
+        <div class="form-row">
+          <label>背景壁纸</label>
+          <div class="settings-wallpaper-row">
+            <div class="wallpaper-thumb" id="wallpaperThumb"><span>默认</span></div>
+            <div class="settings-wallpaper-actions">
+              <input type="file" id="wallpaperInput" accept="image/*" hidden>
+              <button class="btn btn-secondary" id="uploadWallpaperBtn" type="button">上传壁纸</button>
+              <button class="btn btn-ghost" id="resetWallpaperBtn" type="button">恢复默认背景</button>
+              <p class="cover-hint">支持 JPG / PNG，自动压缩保存</p>
+            </div>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="blurRange">背景模糊 <span class="range-value" id="blurValue">0px</span></label>
+          <input type="range" id="blurRange" min="0" max="20" step="1" value="0">
+        </div>
+        <div class="form-row">
+          <label for="dimRange">遮罩深浅 <span class="range-value" id="dimValue">0%</span></label>
+          <input type="range" id="dimRange" min="0" max="90" step="5" value="0">
+          <p class="cover-hint">遮罩颜色跟随主题（浅色下为米白、深色下为炭黑），调节到内容清晰易读即可</p>
+        </div>
+        <div class="form-row settings-data-row">
+          <label>数据</label>
+          <p class="cover-hint" id="storageEstimate"></p>
+          <p class="cover-hint" id="lastExportInfo"></p>
+          <button class="btn btn-ghost" id="copyDataBtn" type="button">复制 JSON 到剪贴板</button>
+        </div>
+        <div class="form-row settings-data-row">
+          <label>快捷键</label>
+          <p class="cover-hint"><kbd>/</kbd> 或 <kbd>Ctrl+K</kbd> 聚焦搜索 · <kbd>N</kbd> 新建书籍 · <kbd>D</kbd> 切换深浅色 · <kbd>S</kbd> 阅读统计 · <kbd>Esc</kbd> 关闭弹窗</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 阅读统计弹窗 -->
+  <div class="modal-overlay" id="statsModal" hidden>
+    <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="statsTitle">
+      <div class="modal-header">
+        <h2 id="statsTitle">📊 阅读统计</h2>
+        <button class="icon-btn" id="statsCloseBtn" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="stats-body">
+        <div class="stats-goal">
+          <div class="stats-goal-head">
+            <label><span id="goalYearLabel">2026</span> 年阅读目标</label>
+            <span class="progress-text" id="goalText"></span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="goalBar" style="width:0%"></div></div>
+          <div class="stats-goal-edit">
+            <input type="number" id="goalInput" min="0" max="10000" placeholder="目标本数">
+            <button class="btn btn-secondary" id="goalSaveBtn" type="button">保存目标</button>
+          </div>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-cell"><span class="stat-num" id="statFinishedYear">0</span><span class="stat-label">今年已读</span></div>
+          <div class="stat-cell"><span class="stat-num" id="statFinishedMonth">0</span><span class="stat-label">本月已读</span></div>
+          <div class="stat-cell"><span class="stat-num" id="statReading">0</span><span class="stat-label">在读</span></div>
+          <div class="stat-cell"><span class="stat-num" id="statUnread">0</span><span class="stat-label">未读</span></div>
+          <div class="stat-cell"><span class="stat-num" id="statAvg">—</span><span class="stat-label">平均评分</span></div>
+        </div>
+        <div class="stats-tags">
+          <label>读完书籍的标签分布</label>
+          <div id="statsTags"></div>
+        </div>
+        <p class="cover-hint">年度/月度已读按「完成日期」计算；较早直接标记为已读、没有完成日期的书不计入这两项。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 系列详情弹窗 -->
+  <div class="modal-overlay" id="seriesModal" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="seriesModalTitle">
+      <div class="modal-header">
+        <h2 id="seriesModalTitle">系列详情</h2>
+        <button class="icon-btn" id="seriesModalCloseBtn" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="series-body">
+        <div class="form-row">
+          <label for="seriesNameInput">系列名称</label>
+          <input type="text" id="seriesNameInput" maxlength="40">
+        </div>
+        <div class="form-row">
+          <label for="seriesDescInput">描述（可选）</label>
+          <input type="text" id="seriesDescInput" maxlength="100" placeholder="一句话介绍这个系列">
+        </div>
+        <div class="series-progress" id="seriesTotalProgress"></div>
+        <div class="series-books" id="seriesBookList"></div>
+        <div class="modal-footer">
+          <button class="btn btn-danger" id="seriesDeleteBtn" type="button">删除系列</button>
+          <button class="btn btn-primary" id="seriesSaveBtn" type="button">保存修改</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 批量操作栏 -->
+  <div class="batch-bar" id="batchBar" hidden>
+    <span class="batch-count" id="batchCount">已选 0 本</span>
+    <div class="batch-actions">
+      <button class="btn btn-ghost batch-btn" data-batch-status="reading" type="button">设为在读</button>
+      <button class="btn btn-ghost batch-btn" data-batch-status="read" type="button">设为已读</button>
+      <button class="btn btn-ghost batch-btn" id="batchTagAddBtn" type="button">加标签</button>
+      <button class="btn btn-ghost batch-btn" id="batchTagRemoveBtn" type="button">删标签</button>
+      <button class="btn btn-danger batch-btn" id="batchDeleteBtn" type="button">删除</button>
+      <button class="btn btn-primary batch-btn" id="batchExitBtn" type="button">完成</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <noscript>本应用需要启用 JavaScript 才能使用。</noscript>
+  <script src="app.js?v=20260830"></script>
+</body>
+</html>

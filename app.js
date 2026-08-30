@@ -1,0 +1,2017 @@
+/* ============================================================
+   个人阅读角落 — 逻辑
+   纯前端 + localStorage，无后端依赖。
+
+   存储键一览：
+   - bookshelf:books      { schemaVersion, books[] }（旧版为裸数组，读取时自动兼容）
+   - bookshelf:series     系列 [{ id, name, desc, createdAt }]
+   - bookshelf:goal       年度目标 { year, target }
+   - bookshelf:views      自定义视图 [{ name, filter, tag, series }]
+   - bookshelf:tagColors  标签颜色 { 标签: 色名 }
+   - bookshelf:meta       { lastExportAt }
+   - bookshelf:wallpaper  { data, blur, dim }
+   - bookshelf:theme      'light' | 'dark'
+   - bookshelf_backup     导入前的临时备份（导入成功后清理）
+
+   书籍字段（schemaVersion 1，全部字段向后兼容自动补默认值）：
+   { id, title, author, publisher, purchaseDate, type, status, rating,
+     notes, cover, tags[], progress{type,value,total,unit},
+     startDate, finishDate, seriesId, order, createdAt }
+
+   [扩展预留] 数据量增大后可将 readLibrary/writeLibrary 切换到 IndexedDB
+   （接口形状不变，仅替换存储后端；封面可改为 Blob 分库存放）。
+   卡片列表当前为“全量渲染 + 封面懒加载”，数据量大后可在 render() 处
+   替换为窗口化渲染（虚拟滚动预留）。
+   ============================================================ */
+(function () {
+  'use strict';
+
+  // ---------- 常量 ----------
+  const APP_VERSION = '1.0.0'; // 发布版本标记，与 git tag v1.0.0 对应
+  const SCHEMA_VERSION = 1;
+  const LIBRARY_KEY = 'bookshelf:books';
+  const BACKUP_KEY = 'bookshelf_backup';
+  const META_KEY = 'bookshelf:meta';
+  const VIEWS_KEY = 'bookshelf:views';
+  const SERIES_KEY = 'bookshelf:series';
+  const GOAL_KEY = 'bookshelf:goal';
+  const TAGCOLORS_KEY = 'bookshelf:tagColors';
+  const THEME_KEY = 'bookshelf:theme';
+  const WALLPAPER_KEY = 'bookshelf:wallpaper';
+
+  const COVER_MAX_DIM = 500;      // 封面最长边（px），强制压缩控制存储
+  const COVER_QUALITY = 0.75;     // 封面 JPEG 质量
+  const WALLPAPER_MAX_DIM = 1920; // 壁纸最长边
+  const WALLPAPER_QUALITY = 0.82; // 壁纸压缩质量
+
+  const MAX_TAGS_PER_BOOK = 8;
+  const MAX_TAG_LEN = 12;
+  const TAG_PALETTE = ['gold', 'wine', 'violet', 'green', 'blue', 'rose', 'slate'];
+
+  const TYPE_LABELS = { physical: '实体书', ebook: '电子书' };
+  const STATUS_LABELS = { unread: '未读', reading: '在读', read: '已读' };
+  const PROGRESS_TYPES = ['percent', 'page', 'custom'];
+  const FILTER_KEYS = ['all', 'physical', 'ebook', 'unread', 'reading', 'read'];
+
+  // 无封面时占位封面的暗色渐变色板，按书名取值
+  const PLACEHOLDER_GRADIENTS = [
+    ['#3b2f63', '#1f1836'], // 暗夜紫
+    ['#5c2430', '#2e1119'], // 酒红
+    ['#233a5e', '#101b30'], // 靛蓝
+    ['#1f4034', '#0e211a'], // 墨绿
+    ['#5e4a1f', '#2b2110'], // 古铜
+    ['#4a2a5e', '#241130']  // 暗紫
+  ];
+
+  // ---------- DOM ----------
+  const els = {
+    searchInput: document.getElementById('searchInput'),
+    themeToggle: document.getElementById('themeToggle'),
+    addBookBtn: document.getElementById('addBookBtn'),
+    exportBtn: document.getElementById('exportBtn'),
+    importBtn: document.getElementById('importBtn'),
+    importInput: document.getElementById('importInput'),
+    settingsBtn: document.getElementById('settingsBtn'),
+    settingsModal: document.getElementById('settingsModal'),
+    settingsCloseBtn: document.getElementById('settingsCloseBtn'),
+    wallpaperLayer: document.getElementById('wallpaperLayer'),
+    wallpaperImg: document.getElementById('wallpaperImg'),
+    wallpaperThumb: document.getElementById('wallpaperThumb'),
+    wallpaperInput: document.getElementById('wallpaperInput'),
+    uploadWallpaperBtn: document.getElementById('uploadWallpaperBtn'),
+    resetWallpaperBtn: document.getElementById('resetWallpaperBtn'),
+    blurRange: document.getElementById('blurRange'),
+    blurValue: document.getElementById('blurValue'),
+    dimRange: document.getElementById('dimRange'),
+    dimValue: document.getElementById('dimValue'),
+    storageEstimate: document.getElementById('storageEstimate'),
+    lastExportInfo: document.getElementById('lastExportInfo'),
+    copyDataBtn: document.getElementById('copyDataBtn'),
+    filterPills: document.getElementById('filterPills'),
+    tagFilters: document.getElementById('tagFilters'),
+    viewSelect: document.getElementById('viewSelect'),
+    viewSaveBtn: document.getElementById('viewSaveBtn'),
+    viewDeleteBtn: document.getElementById('viewDeleteBtn'),
+    seriesSelect: document.getElementById('seriesSelect'),
+    seriesInfoBtn: document.getElementById('seriesInfoBtn'),
+    statsBtn: document.getElementById('statsBtn'),
+    statsModal: document.getElementById('statsModal'),
+    statsCloseBtn: document.getElementById('statsCloseBtn'),
+    goalYearLabel: document.getElementById('goalYearLabel'),
+    goalText: document.getElementById('goalText'),
+    goalBar: document.getElementById('goalBar'),
+    goalInput: document.getElementById('goalInput'),
+    goalSaveBtn: document.getElementById('goalSaveBtn'),
+    statFinishedYear: document.getElementById('statFinishedYear'),
+    statFinishedMonth: document.getElementById('statFinishedMonth'),
+    statReading: document.getElementById('statReading'),
+    statUnread: document.getElementById('statUnread'),
+    statAvg: document.getElementById('statAvg'),
+    statsTags: document.getElementById('statsTags'),
+    batchToggleBtn: document.getElementById('batchToggleBtn'),
+    batchBar: document.getElementById('batchBar'),
+    batchCount: document.getElementById('batchCount'),
+    batchTagAddBtn: document.getElementById('batchTagAddBtn'),
+    batchTagRemoveBtn: document.getElementById('batchTagRemoveBtn'),
+    batchDeleteBtn: document.getElementById('batchDeleteBtn'),
+    batchExitBtn: document.getElementById('batchExitBtn'),
+    seriesModal: document.getElementById('seriesModal'),
+    seriesModalTitle: document.getElementById('seriesModalTitle'),
+    seriesModalCloseBtn: document.getElementById('seriesModalCloseBtn'),
+    seriesNameInput: document.getElementById('seriesNameInput'),
+    seriesDescInput: document.getElementById('seriesDescInput'),
+    seriesTotalProgress: document.getElementById('seriesTotalProgress'),
+    seriesBookList: document.getElementById('seriesBookList'),
+    seriesSaveBtn: document.getElementById('seriesSaveBtn'),
+    seriesDeleteBtn: document.getElementById('seriesDeleteBtn'),
+    resultCount: document.getElementById('resultCount'),
+    grid: document.getElementById('grid'),
+    emptyState: document.getElementById('emptyState'),
+
+    bookModal: document.getElementById('bookModal'),
+    modalTitle: document.getElementById('modalTitle'),
+    modalCloseBtn: document.getElementById('modalCloseBtn'),
+    bookForm: document.getElementById('bookForm'),
+    coverPreview: document.getElementById('coverPreview'),
+    coverInput: document.getElementById('coverInput'),
+    uploadCoverBtn: document.getElementById('uploadCoverBtn'),
+    removeCoverBtn: document.getElementById('removeCoverBtn'),
+    titleInput: document.getElementById('titleInput'),
+    authorInput: document.getElementById('authorInput'),
+    publisherInput: document.getElementById('publisherInput'),
+    purchaseDateInput: document.getElementById('purchaseDateInput'),
+    typeInput: document.getElementById('typeInput'),
+    statusInput: document.getElementById('statusInput'),
+    starRating: document.getElementById('starRating'),
+    progressTypeInput: document.getElementById('progressTypeInput'),
+    progressValueInput: document.getElementById('progressValueInput'),
+    progressTotalInput: document.getElementById('progressTotalInput'),
+    progressUnitRow: document.getElementById('progressUnitRow'),
+    progressUnitInput: document.getElementById('progressUnitInput'),
+    seriesSelectInput: document.getElementById('seriesSelectInput'),
+    newSeriesInput: document.getElementById('newSeriesInput'),
+    tagChips: document.getElementById('tagChips'),
+    tagInput: document.getElementById('tagInput'),
+    tagSuggest: document.getElementById('tagSuggest'),
+    notesInput: document.getElementById('notesInput'),
+    cancelBtn: document.getElementById('cancelBtn'),
+
+    detailModal: document.getElementById('detailModal'),
+    detailTitle: document.getElementById('detailTitle'),
+    detailCloseBtn: document.getElementById('detailCloseBtn'),
+    detailBody: document.getElementById('detailBody'),
+    detailStatusSelect: document.getElementById('detailStatusSelect'),
+    detailProgressType: document.getElementById('detailProgressType'),
+    detailProgressValue: document.getElementById('detailProgressValue'),
+    detailProgressTotal: document.getElementById('detailProgressTotal'),
+    detailProgressUnit: document.getElementById('detailProgressUnit'),
+    detailProgressPct: document.getElementById('detailProgressPct'),
+    mdEditTab: document.getElementById('mdEditTab'),
+    mdPreviewTab: document.getElementById('mdPreviewTab'),
+    mdPreview: document.getElementById('mdPreview'),
+    detailNotesInput: document.getElementById('detailNotesInput'),
+    detailEditBtn: document.getElementById('detailEditBtn'),
+    detailSaveNotesBtn: document.getElementById('detailSaveNotesBtn'),
+
+    confirmModal: document.getElementById('confirmModal'),
+    confirmTitle: document.getElementById('confirmTitle'),
+    confirmText: document.getElementById('confirmText'),
+    confirmInput: document.getElementById('confirmInput'),
+    confirmButtons: document.getElementById('confirmButtons'),
+
+    toast: document.getElementById('toast')
+  };
+
+  // ---------- 状态 ----------
+  let books = loadBooks();
+  let series = normalizeSeriesList(loadJSON(SERIES_KEY, []));
+  let views = loadViews();
+  let tagColors = loadTagColors();
+  let meta = loadJSON(META_KEY, {}) || {};
+  let goal = loadGoal();
+
+  let currentFilter = 'all';
+  let activeTag = null;        // 当前选中的标签筛选；null 表示不限
+  let activeSeriesId = null;   // 当前筛选的系列；null 表示不限
+  let activeViewName = null;   // 当前应用的自定义视图名
+  let searchQuery = '';
+  let searchTokens = [];       // 搜索分词（空格分隔，全部匹配）
+
+  let editingBookId = null;    // 正在编辑的书 id；null 表示新增
+  let modalCover = null;       // 弹窗中当前的封面 dataURL
+  let modalRating = 0;         // 弹窗中当前的评分（0 = 未评分）
+  let modalTags = [];          // 弹窗中当前的标签列表
+
+  let detailBookId = null;     // 详情弹窗当前展示的书 id
+  let confirmCallback = null;  // 通用确认弹窗的回调
+
+  let batchMode = false;       // 批量多选模式
+  let selectedIds = new Set(); // 批量模式选中的书 id
+
+  let wallpaper = loadWallpaper(); // 外观设置：{ data, blur, dim }
+  let wallpaperSaveTimer = null;
+
+  // ============================================================
+  // 数据层（读 / 写 / 校验集中在此，界面层不直接碰 localStorage）
+  // ============================================================
+
+  function loadJSON(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function saveJSON(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 读取书库，兼容旧版裸数组格式
+  function readLibraryRaw() {
+    try {
+      const raw = localStorage.getItem(LIBRARY_KEY);
+      if (!raw) return { books: [], legacy: false };
+      const data = JSON.parse(raw);
+      if (Array.isArray(data)) return { books: data, legacy: true }; // 旧版：无 schemaVersion
+      if (data && Array.isArray(data.books)) return { books: data.books, legacy: false };
+      return { books: [], legacy: false };
+    } catch (e) {
+      return { books: [], legacy: false };
+    }
+  }
+
+  function writeLibrary(booksArr) {
+    // 统一写入带 schemaVersion 的结构
+    localStorage.setItem(LIBRARY_KEY, JSON.stringify({
+      schemaVersion: SCHEMA_VERSION,
+      books: booksArr
+    }));
+  }
+
+  function loadBooks() {
+    const lib = readLibraryRaw();
+    const normalized = lib.books.map(normalizeBook).filter(Boolean);
+    if (lib.legacy) {
+      // 旧版数据平滑迁移：加载时立即升级为带 schemaVersion 的结构
+      try { writeLibrary(normalized); } catch (e) { /* 失败则延后到首次保存 */ }
+    }
+    return normalized;
+  }
+
+  function saveBooks() {
+    try {
+      writeLibrary(books);
+      return true;
+    } catch (e) {
+      showToast('保存失败：浏览器存储空间不足');
+      return false;
+    }
+  }
+
+  // ---------- 工具 ----------
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  function clampInt(v, min, max) {
+    const n = Math.floor(Number(v));
+    if (!Number.isFinite(n)) return null;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str).replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  function todayStr() {
+    const d = new Date();
+    return d.getFullYear() + '-' +
+      String(d.getMonth() + 1).padStart(2, '0') + '-' +
+      String(d.getDate()).padStart(2, '0');
+  }
+
+  function normalizeDate(v) {
+    return (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) ? v : null;
+  }
+
+  function pickGradient(title) {
+    let sum = 0;
+    for (let i = 0; i < title.length; i++) sum += title.charCodeAt(i);
+    return PLACEHOLDER_GRADIENTS[sum % PLACEHOLDER_GRADIENTS.length];
+  }
+
+  // 将图片文件压缩为 dataURL，控制 localStorage 占用
+  function compressImage(file, maxDim, quality) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = reject;
+        img.onload = () => {
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff'; // PNG 透明区域转 JPEG 时垫白底
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // ---------- 书籍规范化（旧数据 / 表单 / 导入共用） ----------
+  function normalizeProgress(raw, legacyRead, legacyTotal) {
+    if (raw && typeof raw === 'object') {
+      const type = PROGRESS_TYPES.indexOf(raw.type) >= 0 ? raw.type : 'percent';
+      let value = clampInt(raw.value, 0, type === 'percent' ? 100 : 1000000);
+      let total = type === 'percent'
+        ? null
+        : (raw.total == null ? null : clampInt(raw.total, 1, 1000000));
+      if (value == null) value = 0;
+      if (total != null && value > total) value = total;
+      const unit = String(raw.unit || '').trim().slice(0, 6) || '页';
+      return { type: type, value: value, total: total, unit: unit };
+    }
+    // 旧版字段迁移：pagesRead / pagesTotal → page 型进度
+    if (legacyRead != null || legacyTotal != null) {
+      return { type: 'page', value: legacyRead || 0, total: legacyTotal, unit: '页' };
+    }
+    return null;
+  }
+
+  function normalizeBook(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    let tags = Array.isArray(raw.tags) ? raw.tags : [];
+    tags = [...new Set(
+      tags.map(t => String(t).trim().replace(/^#+/, '').slice(0, MAX_TAG_LEN)).filter(Boolean)
+    )].slice(0, MAX_TAGS_PER_BOOK);
+
+    const pagesRead = raw.pagesRead == null ? null : clampInt(raw.pagesRead, 0, 1000000);
+    const pagesTotal = raw.pagesTotal == null ? null : clampInt(raw.pagesTotal, 1, 1000000);
+    const createdAt = Number(raw.createdAt) || Date.now();
+
+    return {
+      id: (typeof raw.id === 'string' && raw.id) ? raw.id : uid(),
+      title: String(raw.title || '').trim().slice(0, 120) || '未命名',
+      author: String(raw.author || '').trim().slice(0, 80),
+      publisher: String(raw.publisher || '').trim().slice(0, 80),
+      purchaseDate: normalizeDate(raw.purchaseDate),
+      type: raw.type === 'ebook' ? 'ebook' : 'physical',
+      status: STATUS_LABELS[raw.status] ? raw.status : 'unread',
+      rating: clampInt(raw.rating, 0, 5) || 0,
+      notes: String(raw.notes || '').slice(0, 500),
+      cover: (typeof raw.cover === 'string' && raw.cover.indexOf('data:image') === 0) ? raw.cover : null,
+      tags: tags,
+      progress: normalizeProgress(raw.progress, pagesRead, pagesTotal),
+      startDate: normalizeDate(raw.startDate),
+      finishDate: normalizeDate(raw.finishDate),
+      seriesId: (typeof raw.seriesId === 'string' && raw.seriesId) ? raw.seriesId : null,
+      // 自定义排序：缺省时用 createdAt，排序结果与旧版一致
+      order: clampInt(raw.order, 0, 1e15) != null ? clampInt(raw.order, 0, 1e15) : createdAt,
+      createdAt: createdAt
+    };
+  }
+
+  // ---------- 系列 ----------
+  function normalizeSeriesList(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter(s => s && typeof s === 'object' && String(s.name || '').trim())
+      .map(s => ({
+        id: (typeof s.id === 'string' && s.id) ? s.id : uid(),
+        name: String(s.name).trim().slice(0, 40),
+        desc: String(s.desc || '').trim().slice(0, 100),
+        createdAt: Number(s.createdAt) || Date.now()
+      }));
+  }
+
+  function getSeries(id) {
+    return series.find(s => s.id === id) || null;
+  }
+
+  function saveSeries() {
+    if (!saveJSON(SERIES_KEY, series)) {
+      showToast('保存失败：浏览器存储空间不足');
+      return false;
+    }
+    return true;
+  }
+
+  // ---------- 进度 ----------
+  function progressPercentOf(p) {
+    if (!p) return null;
+    if (p.type === 'percent') return Math.max(0, Math.min(100, p.value || 0));
+    if (!p.total) return null;
+    return Math.max(0, Math.min(100, Math.round((p.value || 0) / p.total * 100)));
+  }
+
+  function progressComplete(p) {
+    if (!p) return p;
+    if (p.type === 'percent') return Object.assign({}, p, { value: 100 });
+    if (p.total) return Object.assign({}, p, { value: p.total });
+    return p;
+  }
+
+  // 从一组表单控件收集进度；两项皆空返回 null
+  function buildProgressFromInputs(typeEl, valueEl, totalEl, unitEl) {
+    const type = PROGRESS_TYPES.indexOf(typeEl.value) >= 0 ? typeEl.value : 'percent';
+    const hasValue = valueEl.value.trim() !== '';
+    const hasTotal = type !== 'percent' && totalEl.value.trim() !== '';
+    if (!hasValue && !hasTotal) return null;
+    let value = hasValue ? clampInt(valueEl.value, 0, 1000000) : 0;
+    let total = hasTotal ? clampInt(totalEl.value, 1, 1000000) : null;
+    if (value == null) value = 0;
+    if (type === 'percent') value = Math.min(100, value);
+    else if (total != null && value > total) value = total;
+    const unit = type === 'custom' ? (unitEl.value.trim().slice(0, 6) || '页') : '页';
+    return { type: type, value: value, total: total, unit: unit };
+  }
+
+  // 状态变更联动：转“在读”补开始日期；转“已读”拉满进度 + 记完成日期；退出已读清完成日期
+  function applyStatusTransition(book, newStatus, prevStatus) {
+    book.status = newStatus;
+    if (newStatus === 'reading' && (prevStatus === 'unread' || prevStatus == null)) {
+      if (!book.startDate) book.startDate = todayStr();
+    }
+    if (newStatus === 'read') {
+      if (!book.finishDate) book.finishDate = todayStr();
+      if (book.progress) book.progress = progressComplete(book.progress);
+    } else if (prevStatus === 'read') {
+      book.finishDate = null;
+    }
+  }
+
+  // ---------- 标签与颜色 ----------
+  function loadTagColors() {
+    const c = loadJSON(TAGCOLORS_KEY, {});
+    return (c && typeof c === 'object' && !Array.isArray(c)) ? c : {};
+  }
+
+  function tagColor(tag) {
+    if (Object.prototype.hasOwnProperty.call(tagColors, tag) &&
+        TAG_PALETTE.indexOf(tagColors[tag]) >= 0) return tagColors[tag];
+    let h = 0;
+    for (let i = 0; i < tag.length; i++) h = (h * 31 + tag.charCodeAt(i)) >>> 0;
+    return TAG_PALETTE[h % TAG_PALETTE.length];
+  }
+
+  function cycleTagColor(tag) {
+    const next = TAG_PALETTE[(TAG_PALETTE.indexOf(tagColor(tag)) + 1) % TAG_PALETTE.length];
+    tagColors[tag] = next;
+    saveJSON(TAGCOLORS_KEY, tagColors);
+    return next;
+  }
+
+  function getAllTags() {
+    const freq = new Map();
+    books.forEach(b => (b.tags || []).forEach(t => freq.set(t, (freq.get(t) || 0) + 1)));
+    return [...freq.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh'))
+      .map(e => e[0]);
+  }
+
+  // ---------- 自定义视图 ----------
+  function loadViews() {
+    const v = loadJSON(VIEWS_KEY, []);
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter(x => x && typeof x.name === 'string' && x.name.trim())
+      .slice(0, 20)
+      .map(x => ({
+        name: x.name.trim().slice(0, 20),
+        filter: (typeof x.filter === 'string' && x.filter) ? x.filter : 'all',
+        tag: (typeof x.tag === 'string' && x.tag) ? x.tag : null,
+        series: (typeof x.series === 'string' && x.series) ? x.series : null
+      }));
+  }
+
+  function renderViewSelect() {
+    els.viewSelect.innerHTML = '<option value="">视图</option>' + views.map(v =>
+      '<option value="' + escapeHtml(v.name) + '"' +
+      (activeViewName === v.name ? ' selected' : '') + '>' +
+      escapeHtml(v.name) + '</option>'
+    ).join('');
+  }
+
+  function describeCurrentFilter() {
+    const pill = els.filterPills.querySelector('.pill.active');
+    const pillLabel = pill ? pill.textContent : '全部';
+    const parts = [];
+    if (activeSeriesId) {
+      const s = getSeries(activeSeriesId);
+      if (s) parts.push('系列·' + s.name);
+    }
+    parts.push(pillLabel);
+    if (activeTag) parts.push('#' + activeTag);
+    return parts.join(' · ');
+  }
+
+  function applyView(view) {
+    currentFilter = FILTER_KEYS.indexOf(view.filter) >= 0 ? view.filter : 'all';
+    activeTag = view.tag && getAllTags().indexOf(view.tag) >= 0 ? view.tag : null;
+    activeSeriesId = view.series && getSeries(view.series) ? view.series : null;
+    els.filterPills.querySelectorAll('.pill').forEach(p => {
+      p.classList.toggle('active', p.dataset.filter === currentFilter);
+    });
+    renderSeriesSelect();
+    activeViewName = view.name;
+    renderViewSelect();
+    render();
+  }
+
+  // ---------- 系列筛选 ----------
+  function renderSeriesSelect() {
+    const current = activeSeriesId || '';
+    els.seriesSelect.innerHTML = '<option value="">全部系列</option>' + series.map(s =>
+      '<option value="' + escapeHtml(s.id) + '"' + (current === s.id ? ' selected' : '') + '>' +
+      escapeHtml(s.name) + '</option>'
+    ).join('');
+    els.seriesInfoBtn.hidden = !activeSeriesId;
+  }
+
+  // ---------- 渲染 ----------
+  function getFilteredBooks() {
+    return books
+      .filter(b => {
+        switch (currentFilter) {
+          case 'physical': return b.type === 'physical';
+          case 'ebook':    return b.type === 'ebook';
+          case 'unread':   return b.status === 'unread';
+          case 'reading':  return b.status === 'reading';
+          case 'read':     return b.status === 'read';
+          default:         return true;
+        }
+      })
+      .filter(b => !activeTag || (b.tags || []).indexOf(activeTag) >= 0)
+      .filter(b => !activeSeriesId || b.seriesId === activeSeriesId)
+      .filter(b => {
+        if (!searchTokens.length) return true;
+        // 多字段：标题、作者、标签、备注（想法存于备注）
+        const hay = [b.title, b.author, (b.tags || []).join(' '), b.notes]
+          .map(s => String(s || '').toLowerCase()).join(' ');
+        return searchTokens.every(t => hay.indexOf(t) >= 0);
+      })
+      .sort((a, b) => (b.order || 0) - (a.order || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+  }
+
+  function progressPercentOfBook(book) { return progressPercentOf(book.progress); }
+
+  function progressHtml(book, textContent) {
+    const pct = progressPercentOfBook(book);
+    if (pct == null) return '';
+    return '<div class="card-progress" title="点击查看并修改进度">' +
+             '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
+             '<span class="progress-text">' + textContent + '</span>' +
+           '</div>';
+  }
+
+  function cardProgressText(book) {
+    const p = book.progress;
+    if (!p) return '';
+    if (p.type === 'custom' && p.total) return (p.value || 0) + '/' + p.total + (p.unit || '');
+    const pct = progressPercentOfBook(book);
+    return pct != null ? pct + '%' : '';
+  }
+
+  function renderStarsHtml(rating) {
+    rating = Number(rating) || 0;
+    if (rating < 1) return '<span class="rating-none">未评分</span>';
+    let html = '<span class="stars" aria-label="' + rating + ' 星">';
+    for (let i = 1; i <= 5; i++) {
+      html += '<span class="star' + (i <= rating ? ' filled' : '') + '">' +
+              (i <= rating ? '★' : '☆') + '</span>';
+    }
+    return html + '</span>';
+  }
+
+  function tagBadgeHtml(tag) {
+    return '<span class="badge badge-tag tagc-' + tagColor(tag) + '">' + escapeHtml(tag) + '</span>';
+  }
+
+  // 卡片底部轻量信息行：评分 + 购买日期，都为空时整行省略
+  function cardSubRowHtml(book) {
+    const rating = renderStarsHtml(book.rating);
+    const date = book.purchaseDate
+      ? '<span class="card-date">' + escapeHtml(book.purchaseDate) + '</span>'
+      : '';
+    if (!date && (Number(book.rating) || 0) < 1) return '';
+    return '<div class="card-sub">' +
+             '<span class="card-rating">' + rating + '</span>' + date +
+           '</div>';
+  }
+
+  function createCardHtml(book) {
+    const title = book.title || '未命名';
+    const firstChar = title.trim().charAt(0) || '书';
+    const g = pickGradient(title);
+    // 封面懒加载：src 延迟到进入视口再赋值（见 setupLazyCovers）
+    const cover = book.cover
+      ? '<img class="card-cover-img" data-src="' + book.cover + '" alt="' + escapeHtml(title) + ' 封面">'
+      : '<div class="card-cover-placeholder" style="background:linear-gradient(135deg,' + g[0] + ',' + g[1] + ')">' +
+        '<span>' + escapeHtml(firstChar) + '</span></div>';
+
+    // 标签芯片：最多显示 2 个，其余折叠
+    const tags = book.tags || [];
+    let tagsHtml = '';
+    if (tags.length) {
+      tagsHtml = tags.slice(0, 2).map(tagBadgeHtml).join('');
+      if (tags.length > 2) tagsHtml += '<span class="badge badge-tag">+' + (tags.length - 2) + '</span>';
+    }
+
+    const progressText = cardProgressText(book);
+    const isRead = book.status === 'read';
+    const isSelected = batchMode && selectedIds.has(book.id);
+    return (
+      '<article class="card' + (isRead ? ' card--read' : '') + (isSelected ? ' selected' : '') +
+        '" data-id="' + book.id + '">' +
+        '<div class="card-cover">' + cover +
+          (isRead ? '<div class="cover-overlay"></div><span class="read-mark" title="已读完">✓</span>' : '') +
+          (batchMode ? '<div class="card-select-mark">✓</div>' : '') +
+          '<div class="card-actions">' +
+            '<button class="card-btn" type="button" data-action="up" title="上移" aria-label="上移">↑</button>' +
+            '<button class="card-btn" type="button" data-action="down" title="下移" aria-label="下移">↓</button>' +
+            '<button class="card-btn" type="button" data-action="edit" title="编辑" aria-label="编辑">✏️</button>' +
+            '<button class="card-btn" type="button" data-action="delete" title="删除" aria-label="删除">🗑️</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card-body">' +
+          '<h3 class="card-title" title="' + escapeHtml(title) + '">' + escapeHtml(title) + '</h3>' +
+          '<p class="card-author">' + escapeHtml(book.author || '佚名') + '</p>' +
+          '<div class="card-meta">' +
+            '<span class="badge badge-type-' + (book.type || 'physical') + '">' + (TYPE_LABELS[book.type] || book.type) + '</span>' +
+            '<span class="badge badge-status-' + (book.status || 'unread') + '">' + (STATUS_LABELS[book.status] || book.status) + '</span>' +
+            tagsHtml +
+          '</div>' +
+          cardSubRowHtml(book) +
+          (progressText ? progressHtml(book, progressText) : '') +
+        '</div>' +
+      '</article>'
+    );
+  }
+
+  function renderTagFilters(allTags) {
+    if (!allTags.length) {
+      els.tagFilters.hidden = true;
+      els.tagFilters.innerHTML = '';
+      return;
+    }
+    els.tagFilters.hidden = false;
+    els.tagFilters.innerHTML = allTags.map(t => {
+      const active = activeTag === t;
+      return '<button class="pill pill-tag tagc-' + tagColor(t) +
+        (active ? ' active' : '') + '" type="button" data-tag="' + escapeHtml(t) + '">#' +
+        escapeHtml(t) + '</button>';
+    }).join('');
+  }
+
+  // 封面懒加载（进入视口再加载），并为虚拟滚动预留结构：
+  // 数据量增大后可在此把“全量 innerHTML”换成窗口化渲染，只挂载可视卡片。
+  let coverObserver = null;
+  function setupLazyCovers() {
+    const imgs = els.grid.querySelectorAll('img[data-src]');
+    if (!('IntersectionObserver' in window)) {
+      imgs.forEach(img => { img.src = img.dataset.src; img.classList.add('loaded'); });
+      return;
+    }
+    if (!coverObserver) {
+      coverObserver = new IntersectionObserver(entries => {
+        entries.forEach(entry => {
+          if (!entry.isIntersecting) return;
+          const img = entry.target;
+          img.addEventListener('load', () => img.classList.add('loaded'), { once: true });
+          img.src = img.dataset.src;
+          coverObserver.unobserve(img);
+        });
+      }, { rootMargin: '120px' });
+    }
+    coverObserver.disconnect();
+    imgs.forEach(img => coverObserver.observe(img));
+  }
+
+  function render() {
+    // 活动标签可能已随书籍删除/修改而消失
+    const allTags = getAllTags();
+    if (activeTag && allTags.indexOf(activeTag) < 0) {
+      activeTag = null;
+      if (activeViewName) { activeViewName = null; renderViewSelect(); }
+    }
+
+    const list = getFilteredBooks();
+    els.resultCount.textContent = '共 ' + list.length + ' 本';
+    els.grid.innerHTML = list.map(createCardHtml).join('');
+    setupLazyCovers();
+    renderTagFilters(allTags);
+    renderSeriesSelect();
+    if (batchMode) updateBatchBar();
+
+    const isEmptyView = currentFilter === 'all' && !searchQuery.trim() && !activeTag && !activeSeriesId;
+    if (list.length === 0) {
+      if (isEmptyView && books.length === 0) {
+        els.emptyState.innerHTML =
+          '<span class="empty-icon">📖</span>' +
+          '<p class="empty-title">书架还是空的</p>' +
+          '<p class="empty-desc">把你的第一本书放上来吧</p>' +
+          '<button class="btn btn-primary" type="button" id="emptyAddBtn">＋ 添加第一本书</button>';
+      } else {
+        els.emptyState.innerHTML =
+          '<span class="empty-icon">🔍</span>' +
+          '<p class="empty-title">没有找到符合条件的书籍</p>' +
+          '<p class="empty-desc">换个关键词，或调整上方的筛选条件试试</p>';
+      }
+      els.emptyState.hidden = false;
+    } else {
+      els.emptyState.hidden = true;
+      els.emptyState.innerHTML = '';
+    }
+  }
+
+  // ---------- Toast ----------
+  let toastTimer = null;
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2200);
+  }
+
+  // ---------- 主题 ----------
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    els.themeToggle.textContent = theme === 'dark' ? '☀️' : '🌙';
+    els.themeToggle.setAttribute('aria-label',
+      theme === 'dark' ? '切换到浅色模式' : '切换到深色模式');
+    try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* 忽略 */ }
+  }
+
+  function initTheme() {
+    let theme = null;
+    try { theme = localStorage.getItem(THEME_KEY); } catch (e) { /* 忽略 */ }
+    if (theme !== 'light' && theme !== 'dark') {
+      theme = 'dark'; // 默认进入深色哥特模式
+    }
+    applyTheme(theme);
+  }
+
+  // ---------- 壁纸 / 外观 ----------
+  function loadWallpaper() {
+    try {
+      const raw = localStorage.getItem(WALLPAPER_KEY);
+      if (!raw) return { data: null, blur: 0, dim: 0 };
+      const w = JSON.parse(raw);
+      return {
+        data: (typeof w.data === 'string' && w.data.indexOf('data:image') === 0) ? w.data : null,
+        blur: clampInt(w.blur, 0, 20) || 0,
+        dim: clampInt(w.dim, 0, 90) || 0
+      };
+    } catch (e) {
+      return { data: null, blur: 0, dim: 0 };
+    }
+  }
+
+  function applyWallpaper() {
+    if (wallpaper.data) {
+      els.wallpaperLayer.hidden = false;
+      els.wallpaperImg.style.backgroundImage = 'url("' + wallpaper.data + '")';
+      els.wallpaperThumb.style.backgroundImage = 'url("' + wallpaper.data + '")';
+      els.wallpaperThumb.classList.add('has-image');
+    } else {
+      els.wallpaperLayer.hidden = true;
+      els.wallpaperImg.style.backgroundImage = '';
+      els.wallpaperThumb.style.backgroundImage = '';
+      els.wallpaperThumb.classList.remove('has-image');
+    }
+    document.documentElement.style.setProperty('--wp-blur', wallpaper.blur + 'px');
+    document.documentElement.style.setProperty('--wp-dim', String(wallpaper.dim / 100));
+    els.blurRange.value = wallpaper.blur;
+    els.dimRange.value = wallpaper.dim;
+    els.blurValue.textContent = wallpaper.blur + 'px';
+    els.dimValue.textContent = wallpaper.dim + '%';
+  }
+
+  function saveWallpaper() {
+    try {
+      localStorage.setItem(WALLPAPER_KEY, JSON.stringify(wallpaper));
+      return true;
+    } catch (e) {
+      showToast('壁纸保存失败：浏览器存储空间不足');
+      return false;
+    }
+  }
+
+  function scheduleSaveWallpaper() {
+    clearTimeout(wallpaperSaveTimer);
+    wallpaperSaveTimer = setTimeout(saveWallpaper, 300);
+  }
+
+  function estimateStorageKB() {
+    let chars = 0;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.indexOf('bookshelf') === 0 || k === BACKUP_KEY) {
+        chars += k.length + (localStorage.getItem(k) || '').length;
+      }
+    }
+    return Math.max(1, Math.round(chars * 2 / 1024)); // UTF-16 约 2 字节/字符
+  }
+
+  function updateSettingsDataInfo() {
+    els.storageEstimate.textContent =
+      '书架数据占用约 ' + estimateStorageKB() + ' KB（localStorage 总配额约 5 MB）';
+    if (meta.lastExportAt) {
+      const days = Math.floor((Date.now() - meta.lastExportAt) / 86400000);
+      els.lastExportInfo.textContent = '上次导出：' + new Date(meta.lastExportAt).toLocaleString() +
+        (days >= 7 ? '（已超过 7 天，建议重新导出备份）' : '');
+      els.lastExportInfo.classList.toggle('warn', days >= 7);
+    } else {
+      els.lastExportInfo.textContent = '尚未导出过备份，建议先导出一份 JSON 留存';
+      els.lastExportInfo.classList.add('warn');
+    }
+  }
+
+  function openSettings() {
+    applyWallpaper(); // 打开时同步控件状态
+    updateSettingsDataInfo();
+    els.settingsModal.hidden = false;
+    document.body.classList.add('modal-open');
+  }
+
+  function closeSettings() {
+    els.settingsModal.hidden = true;
+    document.body.classList.remove('modal-open');
+  }
+
+  // ---------- 阅读统计与年度目标 ----------
+  function loadGoal() {
+    const g = loadJSON(GOAL_KEY, null);
+    const year = new Date().getFullYear();
+    if (g && typeof g === 'object' && g.year === year && clampInt(g.target, 0, 10000) != null) {
+      return { year: year, target: clampInt(g.target, 0, 10000) };
+    }
+    return { year: year, target: 0 }; // 无目标或跨年自动归零
+  }
+
+  function computeStats() {
+    const now = new Date();
+    const yPrefix = now.getFullYear() + '-';
+    const mPrefix = yPrefix + String(now.getMonth() + 1).padStart(2, '0') + '-';
+    const read = books.filter(b => b.status === 'read');
+    const rated = books.filter(b => (b.rating || 0) >= 1);
+    const tagFreq = new Map();
+    read.forEach(b => (b.tags || []).forEach(t => tagFreq.set(t, (tagFreq.get(t) || 0) + 1)));
+    return {
+      finishedThisYear: read.filter(b => b.finishDate && b.finishDate.indexOf(yPrefix) === 0).length,
+      finishedThisMonth: read.filter(b => b.finishDate && b.finishDate.indexOf(mPrefix) === 0).length,
+      reading: books.filter(b => b.status === 'reading').length,
+      unread: books.filter(b => b.status === 'unread').length,
+      avgRating: rated.length ? rated.reduce((s, b) => s + b.rating, 0) / rated.length : null,
+      topTags: [...tagFreq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)
+    };
+  }
+
+  function renderStats() {
+    const s = computeStats();
+    els.goalYearLabel.textContent = goal.year;
+    els.goalInput.value = goal.target || '';
+    const done = s.finishedThisYear;
+    const pct = goal.target > 0 ? Math.min(100, Math.round(done / goal.target * 100)) : 0;
+    els.goalBar.style.width = pct + '%';
+    els.goalText.textContent = goal.target > 0
+      ? '已完成 ' + done + ' / ' + goal.target + ' 本（' + pct + '%）'
+      : '今年已读完 ' + done + ' 本（还未设置目标）';
+
+    els.statFinishedYear.textContent = s.finishedThisYear;
+    els.statFinishedMonth.textContent = s.finishedThisMonth;
+    els.statReading.textContent = s.reading;
+    els.statUnread.textContent = s.unread;
+    els.statAvg.textContent = s.avgRating != null ? s.avgRating.toFixed(1) : '—';
+
+    const max = s.topTags.length ? s.topTags[0][1] : 0;
+    els.statsTags.innerHTML = s.topTags.length
+      ? s.topTags.map(pair => {
+          const t = pair[0], n = pair[1];
+          return '<div class="tag-stat">' +
+                   tagBadgeHtml(t) +
+                   '<div class="progress-track"><div class="progress-fill" style="width:' +
+                     (max ? Math.round(n / max * 100) : 0) + '%"></div></div>' +
+                   '<span class="progress-text">' + n + '</span>' +
+                 '</div>';
+        }).join('')
+      : '<p class="cover-hint">读完的书还没有标签</p>';
+  }
+
+  function openStats() {
+    renderStats();
+    els.statsModal.hidden = false;
+    document.body.classList.add('modal-open');
+  }
+
+  function closeStats() {
+    els.statsModal.hidden = true;
+    document.body.classList.remove('modal-open');
+  }
+
+  // ---------- 系列详情 ----------
+  function openSeriesDetail() {
+    const s = getSeries(activeSeriesId);
+    if (!s) return;
+    els.seriesModalTitle.textContent = '系列 · ' + s.name;
+    els.seriesNameInput.value = s.name;
+    els.seriesDescInput.value = s.desc || '';
+    renderSeriesDetailBooks();
+    els.seriesModal.hidden = false;
+    document.body.classList.add('modal-open');
+  }
+
+  function closeSeriesModal() {
+    els.seriesModal.hidden = true;
+    document.body.classList.remove('modal-open');
+  }
+
+  function renderSeriesDetailBooks() {
+    const s = getSeries(activeSeriesId);
+    if (!s) return;
+    const list = books.filter(b => b.seriesId === s.id);
+    const finished = list.filter(b => b.status === 'read').length;
+    const pct = list.length ? Math.round(finished / list.length * 100) : 0;
+    els.seriesTotalProgress.innerHTML =
+      '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
+      '<span class="progress-text">已读 ' + finished + ' / 共 ' + list.length + ' 本（' + pct + '%）</span>';
+    els.seriesBookList.innerHTML = list.length
+      ? list.map(b => {
+          const pt = cardProgressText(b);
+          return '<div class="series-book-row">' +
+                   '<span class="series-book-title">' + escapeHtml(b.title) + '</span>' +
+                   '<span class="progress-text">' +
+                     (b.status === 'read' ? '已读完' : (pt ? pt : STATUS_LABELS[b.status])) +
+                   '</span>' +
+                 '</div>';
+        }).join('')
+      : '<p class="cover-hint">这个系列还没有书，编辑书籍时选择它即可加入。</p>';
+  }
+
+  // ---------- 通用确认弹窗（标题 + 文案 + 可选输入框 + 动态按钮组） ----------
+  function openConfirm(opts) {
+    els.confirmTitle.textContent = opts.title || '确认操作';
+    els.confirmText.textContent = opts.text || '';
+    if (opts.input) {
+      els.confirmInput.hidden = false;
+      els.confirmInput.value = opts.input.value || '';
+      els.confirmInput.placeholder = opts.input.placeholder || '';
+    } else {
+      els.confirmInput.hidden = true;
+      els.confirmInput.value = '';
+    }
+    const buttons = opts.buttons ||
+      [{ label: '取消', value: null, kind: 'ghost' }, { label: '确定', value: 'ok', kind: 'primary' }];
+    els.confirmButtons.innerHTML = buttons.map(b => {
+      const cls = b.kind === 'danger' ? 'btn-danger' : b.kind === 'primary' ? 'btn-primary' : 'btn-ghost';
+      return '<button class="btn ' + cls + '" type="button" data-confirm-value="' +
+        escapeHtml(String(b.value)) + '">' + escapeHtml(b.label) + '</button>';
+    }).join('');
+    confirmCallback = opts.onConfirm || null;
+    els.confirmModal.hidden = false;
+    document.body.classList.add('modal-open');
+    if (opts.input) els.confirmInput.focus();
+  }
+
+  function closeConfirm() {
+    els.confirmModal.hidden = true;
+    document.body.classList.remove('modal-open');
+    confirmCallback = null;
+  }
+
+  function openDeleteConfirm(id) {
+    const book = books.find(b => b.id === id);
+    if (!book) return;
+    openConfirm({
+      title: '删除书籍',
+      text: '确定要删除《' + (book.title || '未命名') + '》吗？删除后无法恢复。',
+      buttons: [
+        { label: '取消', value: null, kind: 'ghost' },
+        { label: '删除', value: 'delete', kind: 'danger' }
+      ],
+      onConfirm: function (v) {
+        if (v !== 'delete') return;
+        books = books.filter(b => b.id !== id);
+        selectedIds.delete(id);
+        saveBooks();
+        render();
+        updateBatchBar();
+        showToast('已删除《' + book.title + '》');
+      }
+    });
+  }
+
+  // ---------- 导出 / 导入 ----------
+  function buildExportPayload() {
+    return {
+      app: 'reading-corner',
+      schemaVersion: SCHEMA_VERSION,
+      exportedAt: new Date().toISOString(),
+      books: books,
+      series: series
+    };
+  }
+
+  function exportData() {
+    if (books.length === 0) {
+      showToast('书架还是空的，没有数据可导出');
+      return;
+    }
+    const payload = buildExportPayload();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const d = new Date();
+    const stamp = d.getFullYear() + '-' +
+      String(d.getMonth() + 1).padStart(2, '0') + '-' +
+      String(d.getDate()).padStart(2, '0') + '-' +
+      String(d.getHours()).padStart(2, '0') +
+      String(d.getMinutes()).padStart(2, '0');
+    a.href = url;
+    a.download = 'my-bookshelf-' + stamp + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    meta.lastExportAt = Date.now();
+    saveJSON(META_KEY, meta);
+    showToast('已导出 ' + books.length + ' 本书的数据');
+  }
+
+  function fallbackCopyText(text, done) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      done();
+    } catch (e) {
+      showToast('复制失败，请改用「导出」按钮');
+    }
+    ta.remove();
+  }
+
+  function copyDataToClipboard() {
+    const text = JSON.stringify(buildExportPayload(), null, 2);
+    const done = () => showToast('书架 JSON 已复制到剪贴板');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, () => fallbackCopyText(text, done));
+    } else {
+      fallbackCopyText(text, done);
+    }
+  }
+
+  // 书籍同一性判断：id 相同，或书名+作者完全一致（跨设备导入 id 不同也算冲突）
+  function isSameBook(a, b) {
+    if (a.id && b.id && a.id.toLowerCase() === b.id.toLowerCase()) return true;
+    const ta = String(a.title || '').trim().toLowerCase();
+    const tb = String(b.title || '').trim().toLowerCase();
+    if (!ta || ta !== tb) return false;
+    const aa = String(a.author || '').trim().toLowerCase();
+    const ab = String(b.author || '').trim().toLowerCase();
+    return aa === ab;
+  }
+
+  function applyImport(incoming, importedSeries, mode) {
+    // 写入前备份当前完整数据到临时键；成功后清理，失败保留以便手动恢复
+    try {
+      localStorage.setItem(BACKUP_KEY, JSON.stringify({
+        schemaVersion: SCHEMA_VERSION,
+        books: books,
+        series: series
+      }));
+    } catch (e) { /* 备份写不进时仍有内存快照兜底 */ }
+    const snapshotBooks = books.slice();
+    const snapshotSeries = series.slice();
+
+    let added = 0;
+    if (mode === 'overwrite') {
+      books = incoming.slice();
+      series = importedSeries.slice();
+      // 清理指向不存在系列的孤儿引用
+      books.forEach(b => {
+        if (b.seriesId && !series.some(s => s.id === b.seriesId)) b.seriesId = null;
+      });
+    } else {
+      importedSeries.forEach(s => {
+        if (!series.some(x => x.id === s.id)) series.push(s);
+      });
+      incoming.forEach(nb => {
+        if (!books.some(b => isSameBook(b, nb))) { books.push(nb); added++; }
+      });
+    }
+
+    if (!saveBooks() || !saveSeries()) {
+      books = snapshotBooks; // 写入失败（容量不足等）回滚内存；临时备份保留
+      series = snapshotSeries;
+      render();
+      return;
+    }
+    localStorage.removeItem(BACKUP_KEY); // 导入成功，清理临时备份
+    render();
+    showToast(mode === 'overwrite'
+      ? '导入完成：书架已替换为备份数据，共 ' + books.length + ' 本'
+      : '导入完成：新增 ' + added + ' 本');
+  }
+
+  function importFromText(text) {
+    let incoming, importedSeries;
+    try {
+      const data = JSON.parse(text);
+      const arr = Array.isArray(data) ? data
+        : (data && Array.isArray(data.books)) ? data.books : null;
+      if (!arr) throw new Error('bad format');
+      incoming = arr.map(normalizeBook).filter(Boolean);
+      importedSeries = normalizeSeriesList(data && Array.isArray(data.series) ? data.series : []);
+    } catch (err) {
+      showToast('导入失败：不是有效的备份文件，原数据未改动');
+      return;
+    }
+    if (!incoming.length) {
+      showToast('备份文件中没有书籍数据，原数据未改动');
+      return;
+    }
+
+    const conflicts = incoming.filter(nb => books.some(b => isSameBook(b, nb))).length;
+    const fresh = incoming.length - conflicts;
+    openConfirm({
+      title: '导入数据',
+      text: '检测到 ' + incoming.length + ' 本书：新增 ' + fresh + ' 本、与现有书架冲突 ' + conflicts +
+            ' 本（按 ID 或书名+作者判断）。「全部覆盖」会用导入内容替换整个书架；「仅新增」只添加不冲突的新书。',
+      buttons: [
+        { label: '取消', value: null, kind: 'ghost' },
+        { label: '仅新增', value: 'addOnly', kind: 'ghost' },
+        { label: '全部覆盖', value: 'overwrite', kind: 'primary' }
+      ],
+      onConfirm: function (mode) {
+        if (mode === 'addOnly' || mode === 'overwrite') applyImport(incoming, importedSeries, mode);
+      }
+    });
+  }
+
+  // ---------- 添加 / 编辑弹窗 ----------
+  function updateProgressFormUI() {
+    const type = els.progressTypeInput.value;
+    els.progressTotalInput.disabled = type === 'percent';
+    els.progressTotalInput.placeholder = type === 'percent' ? '—' : (type === 'page' ? '如 200' : '如 20');
+    els.progressValueInput.placeholder = type === 'percent' ? '如 45' : (type === 'page' ? '如 90' : '如 12');
+    els.progressUnitRow.hidden = type !== 'custom';
+  }
+
+  function renderSeriesOptionsInto(selectEl, selectedId) {
+    selectEl.innerHTML = '<option value="">不属于系列</option>' + series.map(s =>
+      '<option value="' + escapeHtml(s.id) + '"' + (selectedId === s.id ? ' selected' : '') + '>' +
+      escapeHtml(s.name) + '</option>'
+    ).join('') + '<option value="__new__">＋ 新建系列…</option>';
+  }
+
+  function openModal(book) {
+    editingBookId = book ? book.id : null;
+    els.modalTitle.textContent = book ? '编辑书籍' : '添加书籍';
+    els.titleInput.value = book ? (book.title || '') : '';
+    els.authorInput.value = book ? (book.author || '') : '';
+    els.publisherInput.value = book ? (book.publisher || '') : '';
+    els.purchaseDateInput.value = book ? (book.purchaseDate || '') : '';
+    els.typeInput.value = book && book.type === 'ebook' ? 'ebook' : 'physical';
+    els.statusInput.value = book && book.status ? book.status : 'unread';
+    els.notesInput.value = book ? (book.notes || '') : '';
+    const p = book ? book.progress : null;
+    els.progressTypeInput.value = p ? p.type : 'percent';
+    els.progressValueInput.value = p ? p.value : '';
+    els.progressTotalInput.value = p && p.total != null ? p.total : '';
+    els.progressUnitInput.value = p && p.unit ? p.unit : '';
+    updateProgressFormUI();
+    renderSeriesOptionsInto(els.seriesSelectInput, book ? book.seriesId : null);
+    els.newSeriesInput.hidden = true;
+    els.newSeriesInput.value = '';
+    modalCover = book ? (book.cover || null) : null;
+    modalRating = book ? (Number(book.rating) || 0) : 0;
+    modalTags = book ? (book.tags || []).slice() : [];
+    updateCoverPreview();
+    renderModalStars();
+    renderModalTags();
+    renderTagSuggest();
+    els.coverInput.value = '';
+    els.bookModal.hidden = false;
+    document.body.classList.add('modal-open');
+    els.titleInput.focus();
+  }
+
+  function closeModal() {
+    els.bookModal.hidden = true;
+    document.body.classList.remove('modal-open');
+    editingBookId = null;
+  }
+
+  function updateCoverPreview() {
+    if (modalCover) {
+      els.coverPreview.innerHTML = '<img src="' + modalCover + '" alt="封面预览">';
+      els.removeCoverBtn.hidden = false;
+    } else {
+      els.coverPreview.innerHTML =
+        '<div class="cover-placeholder-box"><span class="cover-icon">🖼️</span><span>暂无封面</span></div>';
+      els.removeCoverBtn.hidden = true;
+    }
+  }
+
+  function renderModalStars() {
+    els.starRating.querySelectorAll('.star-btn').forEach(btn => {
+      btn.classList.toggle('active', Number(btn.dataset.value) <= modalRating);
+    });
+  }
+
+  // ----- 标签输入组件 -----
+  function renderModalTags() {
+    els.tagChips.innerHTML = modalTags.map(t =>
+      '<span class="tag-chip tagc-' + tagColor(t) + '">' + escapeHtml(t) +
+      '<button type="button" class="tag-dot" data-tag="' + escapeHtml(t) + '" title="换个颜色" aria-label="更换标签颜色"></button>' +
+      '<button type="button" class="tag-remove" data-tag="' + escapeHtml(t) + '" aria-label="移除标签">×</button></span>'
+    ).join('');
+  }
+
+  function renderTagSuggest() {
+    const all = getAllTags().filter(t => modalTags.indexOf(t) < 0);
+    els.tagSuggest.hidden = all.length === 0;
+    els.tagSuggest.innerHTML = all.slice(0, 8).map(t =>
+      '<button type="button" class="tag-suggest-item" data-tag="' + escapeHtml(t) + '">' +
+      '<span class="tag-dot tagc-' + tagColor(t) + '"></span> ' + escapeHtml(t) + '</button>'
+    ).join('');
+  }
+
+  function addModalTag(raw) {
+    const t = String(raw || '').trim().replace(/^#+/, '').slice(0, MAX_TAG_LEN);
+    if (!t) return;
+    if (modalTags.indexOf(t) >= 0) { showToast('标签已存在'); return; }
+    if (modalTags.length >= MAX_TAGS_PER_BOOK) { showToast('最多添加 ' + MAX_TAGS_PER_BOOK + ' 个标签'); return; }
+    modalTags.push(t);
+    renderModalTags();
+    renderTagSuggest();
+  }
+
+  function handleFormSubmit(e) {
+    e.preventDefault();
+    const title = els.titleInput.value.trim();
+    if (!title) {
+      showToast('请填写书名');
+      els.titleInput.focus();
+      return;
+    }
+
+    const progress = buildProgressFromInputs(
+      els.progressTypeInput, els.progressValueInput, els.progressTotalInput, els.progressUnitInput);
+
+    // 系列归属：可选现有系列或新建
+    let seriesId = null;
+    const selVal = els.seriesSelectInput.value;
+    if (selVal === '__new__') {
+      const nm = els.newSeriesInput.value.trim().slice(0, 40);
+      if (nm) {
+        const s = { id: uid(), name: nm, desc: '', createdAt: Date.now() };
+        series.push(s);
+        saveSeries();
+        seriesId = s.id;
+      } else {
+        seriesId = editingBookId ? (books.find(b => b.id === editingBookId) || {}).seriesId || null : null;
+      }
+    } else {
+      seriesId = selVal || null;
+    }
+
+    const data = {
+      title: title,
+      author: els.authorInput.value.trim(),
+      publisher: els.publisherInput.value.trim(),
+      purchaseDate: els.purchaseDateInput.value,
+      type: els.typeInput.value,
+      status: els.statusInput.value,
+      rating: modalRating,
+      notes: els.notesInput.value.trim(),
+      cover: modalCover,
+      tags: modalTags.slice(),
+      progress: progress,
+      seriesId: seriesId
+    };
+
+    let target;
+    if (editingBookId) {
+      const idx = books.findIndex(b => b.id === editingBookId);
+      if (idx < 0) return;
+      const prevStatus = books[idx].status;
+      books[idx] = Object.assign({}, books[idx], data);
+      target = books[idx];
+      applyStatusTransition(target, data.status, prevStatus);
+    } else {
+      target = Object.assign({ id: uid(), createdAt: Date.now() }, data);
+      applyStatusTransition(target, data.status, null);
+      books.push(target);
+    }
+
+    if (saveBooks()) {
+      render();
+      const wasEditing = !!editingBookId; // closeModal 会清空该标记，先取
+      closeModal();
+      showToast(wasEditing ? '已保存修改' : '已添加《' + title + '》');
+    }
+  }
+
+  // ---------- 详情弹窗 ----------
+  function setMarkdownMode(mode) {
+    const preview = mode === 'preview';
+    els.mdPreview.hidden = !preview;
+    els.detailNotesInput.hidden = preview;
+    els.mdEditTab.classList.toggle('active', !preview);
+    els.mdPreviewTab.classList.toggle('active', preview);
+    if (preview) els.mdPreview.innerHTML = renderMarkdown(els.detailNotesInput.value);
+  }
+
+  function updateDetailProgressUI() {
+    const type = els.detailProgressType.value;
+    els.detailProgressTotal.disabled = type === 'percent';
+    els.detailProgressUnit.hidden = type !== 'custom';
+    const p = buildProgressFromInputs(
+      els.detailProgressType, els.detailProgressValue, els.detailProgressTotal, els.detailProgressUnit);
+    const pct = progressPercentOf(p);
+    els.detailProgressPct.textContent = pct != null ? '· ' + pct + '%' : '';
+  }
+
+  function openDetail(id) {
+    const book = books.find(b => b.id === id);
+    if (!book) return;
+    detailBookId = id;
+    els.detailTitle.textContent = book.title || '未命名';
+
+    const firstChar = (book.title || '书').trim().charAt(0) || '书';
+    const g = pickGradient(book.title || '');
+    const cover = book.cover
+      ? '<img src="' + book.cover + '" alt="' + escapeHtml(book.title) + ' 封面">'
+      : '<div class="detail-cover-placeholder" style="background:linear-gradient(135deg,' + g[0] + ',' + g[1] + ')">' +
+        '<span>' + escapeHtml(firstChar) + '</span></div>';
+
+    const tagsHtml = (book.tags || []).map(tagBadgeHtml).join('');
+    const s = book.seriesId ? getSeries(book.seriesId) : null;
+    const seriesHtml = s ? '<span class="badge badge-tag">📚 ' + escapeHtml(s.name) + '</span>' : '';
+    const subBits = [];
+    if (book.author) subBits.push(escapeHtml(book.author));
+    if (book.publisher) subBits.push(escapeHtml(book.publisher));
+
+    const dateBits = [];
+    if (book.purchaseDate) dateBits.push('购于 ' + escapeHtml(book.purchaseDate));
+    if (book.finishDate) dateBits.push('读完于 ' + escapeHtml(book.finishDate));
+    else if (book.startDate && book.status === 'reading') dateBits.push('始于 ' + escapeHtml(book.startDate));
+
+    els.detailBody.innerHTML =
+      '<div class="detail-top">' +
+        '<div class="detail-cover">' + cover + '</div>' +
+        '<div class="detail-info">' +
+          '<div class="detail-badges">' +
+            '<span class="badge badge-type-' + book.type + '">' + TYPE_LABELS[book.type] + '</span>' +
+            '<span class="badge badge-status-' + book.status + '">' + STATUS_LABELS[book.status] + '</span>' +
+            seriesHtml + tagsHtml +
+          '</div>' +
+          '<p class="detail-author">' + (subBits.join(' · ') || '佚名') + '</p>' +
+          '<div class="detail-rating-line">' + renderStarsHtml(book.rating) +
+            (dateBits.length ? '<span class="detail-date"> · ' + dateBits.join(' · ') + '</span>' : '') +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    const p = book.progress;
+    els.detailStatusSelect.value = book.status;
+    els.detailProgressType.value = p ? p.type : 'percent';
+    els.detailProgressValue.value = p ? p.value : '';
+    els.detailProgressTotal.value = p && p.total != null ? p.total : '';
+    els.detailProgressUnit.value = p && p.unit ? p.unit : '';
+    updateDetailProgressUI();
+    els.detailNotesInput.value = book.notes || '';
+    setMarkdownMode('edit');
+    els.detailModal.hidden = false;
+    document.body.classList.add('modal-open');
+  }
+
+  function closeDetail() {
+    els.detailModal.hidden = true;
+    document.body.classList.remove('modal-open');
+    detailBookId = null;
+  }
+
+  // ---------- 批量操作 ----------
+  function setBatchMode(on) {
+    batchMode = on;
+    if (!on) selectedIds.clear();
+    document.body.classList.toggle('batch-mode', on);
+    els.batchToggleBtn.classList.toggle('active', on);
+    els.batchToggleBtn.setAttribute('aria-pressed', String(on));
+    render();
+    updateBatchBar();
+  }
+
+  function updateBatchBar() {
+    const show = batchMode && selectedIds.size > 0;
+    els.batchBar.hidden = !show;
+    els.batchCount.textContent = '已选 ' + selectedIds.size + ' 本';
+  }
+
+  function applyBatchStatus(status) {
+    let changed = 0;
+    books.forEach(b => {
+      if (!selectedIds.has(b.id)) return;
+      applyStatusTransition(b, status, b.status);
+      changed++;
+    });
+    if (saveBooks()) {
+      render();
+      showToast('已将 ' + changed + ' 本书设为' + STATUS_LABELS[status]);
+    }
+  }
+
+  function openBatchTagModal(mode) {
+    const n = selectedIds.size;
+    if (!n) return;
+    openConfirm({
+      title: mode === 'add' ? '批量添加标签' : '批量移除标签',
+      text: '将对选中的 ' + n + ' 本书' + (mode === 'add' ? '添加' : '移除') + '指定标签。',
+      input: { placeholder: '标签名称' },
+      buttons: [
+        { label: '取消', value: null, kind: 'ghost' },
+        { label: mode === 'add' ? '添加' : '移除', value: mode, kind: 'primary' }
+      ],
+      onConfirm: function (v) {
+        if (v !== mode) return;
+        const tag = els.confirmInput.value.trim().replace(/^#+/, '').slice(0, MAX_TAG_LEN);
+        if (!tag) { showToast('请输入标签名称'); return; }
+        let changed = 0;
+        books.forEach(b => {
+          if (!selectedIds.has(b.id)) return;
+          const tags = b.tags || [];
+          if (mode === 'add') {
+            if (tags.indexOf(tag) < 0 && tags.length < MAX_TAGS_PER_BOOK) {
+              b.tags = tags.concat([tag]);
+              changed++;
+            }
+          } else if (tags.indexOf(tag) >= 0) {
+            b.tags = tags.filter(t => t !== tag);
+            changed++;
+          }
+        });
+        if (saveBooks()) {
+          render();
+          showToast(changed ? '已更新 ' + changed + ' 本书的标签' : '没有书籍需要更新');
+        }
+      }
+    });
+  }
+
+  function openBatchDeleteConfirm() {
+    const n = selectedIds.size;
+    if (!n) return;
+    openConfirm({
+      title: '批量删除',
+      text: '确定删除选中的 ' + n + ' 本书吗？删除后无法恢复。',
+      buttons: [
+        { label: '取消', value: null, kind: 'ghost' },
+        { label: '删除', value: 'delete', kind: 'danger' }
+      ],
+      onConfirm: function (v) {
+        if (v !== 'delete') return;
+        books = books.filter(b => !selectedIds.has(b.id));
+        selectedIds.clear();
+        saveBooks();
+        render();
+        updateBatchBar();
+        showToast('已删除 ' + n + ' 本书');
+      }
+    });
+  }
+
+  // ---------- 卡片排序（上移 / 下移，order 字段持久化） ----------
+  function moveCard(id, dir) {
+    const list = getFilteredBooks(); // 当前视图内的相邻关系
+    const idx = list.findIndex(b => b.id === id);
+    const j = idx + dir;
+    if (idx < 0 || j < 0 || j >= list.length) return;
+    const a = list[idx], b = list[j];
+    const tmp = a.order;
+    a.order = b.order;
+    b.order = tmp;
+    if (a.order === b.order) a.order = b.order - dir; // 相邻同值兜底
+    saveBooks();
+    render();
+  }
+
+  // ---------- 导入 / 导出事件 ----------
+  els.importInput.addEventListener('change', () => {
+    const file = els.importInput.files && els.importInput.files[0];
+    els.importInput.value = ''; // 允许重复选择同一文件
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onerror = () => showToast('读取文件失败，原数据未改动');
+    reader.onload = () => importFromText(reader.result);
+    reader.readAsText(file);
+  });
+
+  // ---------- 事件绑定 ----------
+  // 类型/状态筛选
+  els.filterPills.addEventListener('click', e => {
+    const pill = e.target.closest('.pill');
+    if (!pill) return;
+    currentFilter = pill.dataset.filter;
+    els.filterPills.querySelectorAll('.pill').forEach(p => {
+      p.classList.toggle('active', p === pill);
+    });
+    if (activeViewName) { activeViewName = null; renderViewSelect(); }
+    render();
+  });
+
+  // 标签筛选
+  els.tagFilters.addEventListener('click', e => {
+    const pill = e.target.closest('.pill-tag');
+    if (!pill) return;
+    activeTag = activeTag === pill.dataset.tag ? null : pill.dataset.tag;
+    if (activeViewName) { activeViewName = null; renderViewSelect(); }
+    render();
+  });
+
+  // 系列筛选
+  els.seriesSelect.addEventListener('change', () => {
+    activeSeriesId = els.seriesSelect.value || null;
+    if (activeViewName) { activeViewName = null; renderViewSelect(); }
+    render();
+  });
+  els.seriesInfoBtn.addEventListener('click', openSeriesDetail);
+
+  // 自定义视图
+  els.viewSelect.addEventListener('change', () => {
+    const view = views.find(v => v.name === els.viewSelect.value);
+    if (view) applyView(view);
+  });
+  els.viewSaveBtn.addEventListener('click', () => {
+    openConfirm({
+      title: '保存自定义视图',
+      text: '将把当前筛选组合（' + describeCurrentFilter() + '）保存为命名视图，可随时从下拉框一键应用。',
+      input: { value: describeCurrentFilter(), placeholder: '视图名称，如：技术书未读' },
+      buttons: [
+        { label: '取消', value: null, kind: 'ghost' },
+        { label: '保存', value: 'save', kind: 'primary' }
+      ],
+      onConfirm: function (v) {
+        if (v !== 'save') return;
+        const name = els.confirmInput.value.trim().slice(0, 20);
+        if (!name) { showToast('请输入视图名称'); return; }
+        views = views.filter(v => v.name !== name);
+        views.push({ name: name, filter: currentFilter, tag: activeTag, series: activeSeriesId });
+        if (saveJSON(VIEWS_KEY, views)) {
+          activeViewName = name;
+          renderViewSelect();
+          showToast('视图「' + name + '」已保存');
+        } else {
+          showToast('保存失败：浏览器存储空间不足');
+        }
+      }
+    });
+  });
+  els.viewDeleteBtn.addEventListener('click', () => {
+    if (!activeViewName) {
+      showToast('请先在下拉框中选择要删除的视图');
+      return;
+    }
+    const name = activeViewName;
+    openConfirm({
+      title: '删除视图',
+      text: '确定删除视图「' + name + '」吗？',
+      buttons: [
+        { label: '取消', value: null, kind: 'ghost' },
+        { label: '删除', value: 'delete', kind: 'danger' }
+      ],
+      onConfirm: function (v) {
+        if (v !== 'delete') return;
+        views = views.filter(x => x.name !== name);
+        saveJSON(VIEWS_KEY, views);
+        activeViewName = null;
+        renderViewSelect();
+        showToast('视图已删除');
+      }
+    });
+  });
+
+  // 搜索（空格分隔多关键词，全部匹配）
+  els.searchInput.addEventListener('input', () => {
+    searchQuery = els.searchInput.value;
+    searchTokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    render();
+  });
+
+  // 卡片：批量模式点选；否则按钮编辑/删除/排序，点其他区域打开详情
+  els.grid.addEventListener('click', e => {
+    const btn = e.target.closest('[data-action]');
+    if (btn) {
+      const card = btn.closest('.card');
+      const id = card && card.dataset.id;
+      if (!id) return;
+      if (btn.dataset.action === 'edit') {
+        const book = books.find(b => b.id === id);
+        if (book) openModal(book);
+      } else if (btn.dataset.action === 'delete') {
+        openDeleteConfirm(id);
+      } else if (btn.dataset.action === 'up' || btn.dataset.action === 'down') {
+        moveCard(id, btn.dataset.action === 'up' ? -1 : 1);
+      }
+      return;
+    }
+    const card = e.target.closest('.card');
+    if (!card || !card.dataset.id) return;
+    if (batchMode) {
+      const id = card.dataset.id;
+      if (selectedIds.has(id)) selectedIds.delete(id);
+      else selectedIds.add(id);
+      card.classList.toggle('selected', selectedIds.has(id));
+      updateBatchBar();
+      return;
+    }
+    openDetail(card.dataset.id);
+  });
+
+  // 空状态里的“添加第一本书”
+  els.emptyState.addEventListener('click', e => {
+    if (e.target.closest('#emptyAddBtn')) openModal();
+  });
+
+  // 弹窗开关
+  els.addBookBtn.addEventListener('click', () => openModal());
+  els.modalCloseBtn.addEventListener('click', closeModal);
+  els.cancelBtn.addEventListener('click', closeModal);
+  els.bookForm.addEventListener('submit', handleFormSubmit);
+  els.progressTypeInput.addEventListener('change', updateProgressFormUI);
+  els.seriesSelectInput.addEventListener('change', () => {
+    const isNew = els.seriesSelectInput.value === '__new__';
+    els.newSeriesInput.hidden = !isNew;
+    if (isNew) els.newSeriesInput.focus();
+  });
+
+  // 详情弹窗
+  els.detailCloseBtn.addEventListener('click', closeDetail);
+  els.detailEditBtn.addEventListener('click', () => {
+    const book = books.find(b => b.id === detailBookId);
+    closeDetail();
+    if (book) openModal(book);
+  });
+  els.detailSaveNotesBtn.addEventListener('click', () => {
+    const book = books.find(b => b.id === detailBookId);
+    if (!book) return;
+    const prevStatus = book.status;
+    book.notes = els.detailNotesInput.value.trim();
+    book.progress = buildProgressFromInputs(
+      els.detailProgressType, els.detailProgressValue, els.detailProgressTotal, els.detailProgressUnit);
+    applyStatusTransition(book, els.detailStatusSelect.value, prevStatus);
+    if (saveBooks()) {
+      // 状态联动可能改写了进度（如改为已读自动拉满），回填编辑器显示
+      els.detailProgressValue.value = book.progress ? book.progress.value : '';
+      els.detailProgressTotal.value = book.progress && book.progress.total != null ? book.progress.total : '';
+      updateDetailProgressUI();
+      render();
+      showToast('已保存');
+    }
+  });
+  els.detailStatusSelect.addEventListener('change', updateDetailProgressUI);
+  [els.detailProgressType, els.detailProgressValue, els.detailProgressTotal].forEach(el => {
+    el.addEventListener('input', updateDetailProgressUI);
+    el.addEventListener('change', updateDetailProgressUI);
+  });
+
+  // Markdown 编辑 / 预览切换
+  els.mdEditTab.addEventListener('click', () => setMarkdownMode('edit'));
+  els.mdPreviewTab.addEventListener('click', () => setMarkdownMode('preview'));
+
+  // 统计弹窗
+  els.statsBtn.addEventListener('click', openStats);
+  els.statsCloseBtn.addEventListener('click', closeStats);
+  els.goalSaveBtn.addEventListener('click', () => {
+    const target = clampInt(els.goalInput.value, 0, 10000) || 0;
+    goal = { year: new Date().getFullYear(), target: target };
+    if (saveJSON(GOAL_KEY, goal)) {
+      renderStats();
+      showToast(target > 0 ? '已设定今年目标 ' + target + ' 本' : '已清除年度目标');
+    } else {
+      showToast('保存失败：浏览器存储空间不足');
+    }
+  });
+
+  // 系列详情弹窗
+  els.seriesModalCloseBtn.addEventListener('click', closeSeriesModal);
+  els.seriesSaveBtn.addEventListener('click', () => {
+    const s = getSeries(activeSeriesId);
+    if (!s) return;
+    const name = els.seriesNameInput.value.trim().slice(0, 40);
+    if (!name) { showToast('系列名称不能为空'); return; }
+    s.name = name;
+    s.desc = els.seriesDescInput.value.trim().slice(0, 100);
+    if (saveSeries()) {
+      els.seriesModalTitle.textContent = '系列 · ' + s.name;
+      render();
+      showToast('系列已更新');
+    }
+  });
+  els.seriesDeleteBtn.addEventListener('click', () => {
+    const s = getSeries(activeSeriesId);
+    if (!s) return;
+    const bookCount = books.filter(b => b.seriesId === s.id).length;
+    openConfirm({
+      title: '删除系列',
+      text: '确定删除系列「' + s.name + '」吗？' +
+        (bookCount ? '其中 ' + bookCount + ' 本书会保留，仅解除系列归属。' : ''),
+      buttons: [
+        { label: '取消', value: null, kind: 'ghost' },
+        { label: '删除', value: 'delete', kind: 'danger' }
+      ],
+      onConfirm: function (v) {
+        if (v !== 'delete') return;
+        series = series.filter(x => x.id !== s.id);
+        books.forEach(b => { if (b.seriesId === s.id) b.seriesId = null; });
+        activeSeriesId = null;
+        saveSeries();
+        saveBooks();
+        closeSeriesModal();
+        render();
+        showToast('系列已删除，书籍保留');
+      }
+    });
+  });
+
+  // 确认弹窗
+  els.confirmButtons.addEventListener('click', e => {
+    const btn = e.target.closest('[data-confirm-value]');
+    if (!btn) return;
+    const raw = btn.getAttribute('data-confirm-value');
+    let value;
+    if (raw === 'null') value = null;
+    else if (raw === 'true') value = true;
+    else if (raw === 'false') value = false;
+    else value = raw;
+    // 约定：回调收到“按钮值”；若弹窗带输入框，回调内用 els.confirmInput.value 读取输入内容
+    const cb = confirmCallback; // 先取回调再关闭（closeConfirm 会将其置空）
+    closeConfirm();
+    if (cb) cb(value);
+  });
+  els.confirmInput.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const primary = els.confirmButtons.querySelector('.btn-primary');
+    if (primary) primary.click();
+  });
+
+  // 点击遮罩关闭
+  [
+    [els.bookModal, closeModal],
+    [els.detailModal, closeDetail],
+    [els.confirmModal, closeConfirm],
+    [els.settingsModal, closeSettings],
+    [els.statsModal, closeStats],
+    [els.seriesModal, closeSeriesModal]
+  ].forEach(pair => {
+    const overlay = pair[0], closeFn = pair[1];
+    overlay.addEventListener('click', e => {
+      if (e.target === overlay) closeFn();
+    });
+  });
+
+  // Escape 关闭
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (!els.bookModal.hidden) closeModal();
+    else if (!els.detailModal.hidden) closeDetail();
+    else if (!els.confirmModal.hidden) closeConfirm();
+    else if (!els.settingsModal.hidden) closeSettings();
+    else if (!els.statsModal.hidden) closeStats();
+    else if (!els.seriesModal.hidden) closeSeriesModal();
+  });
+
+  // 快捷键（输入框聚焦与弹窗打开时屏蔽，Esc 除外）
+  function anyModalOpen() {
+    return [els.bookModal, els.detailModal, els.confirmModal, els.settingsModal,
+            els.statsModal, els.seriesModal].some(m => !m.hidden);
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') return; // 已由上方处理
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
+              t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (anyModalOpen()) return;
+    if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {
+      e.preventDefault();
+      els.searchInput.focus();
+      els.searchInput.select();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === '/') {
+      e.preventDefault();
+      els.searchInput.focus();
+      return;
+    }
+    if (e.repeat) return;
+    const k = String(e.key).toLowerCase();
+    if (k === 'n') openModal();
+    else if (k === 'd') els.themeToggle.click();
+    else if (k === 's') openStats();
+  });
+
+  // 批量操作
+  els.batchToggleBtn.addEventListener('click', () => setBatchMode(!batchMode));
+  els.batchExitBtn.addEventListener('click', () => setBatchMode(false));
+  els.batchBar.addEventListener('click', e => {
+    const statusBtn = e.target.closest('[data-batch-status]');
+    if (statusBtn) { applyBatchStatus(statusBtn.dataset.batchStatus); return; }
+  });
+  els.batchTagAddBtn.addEventListener('click', () => openBatchTagModal('add'));
+  els.batchTagRemoveBtn.addEventListener('click', () => openBatchTagModal('remove'));
+  els.batchDeleteBtn.addEventListener('click', openBatchDeleteConfirm);
+
+  // 封面上传（500px / 0.75 强压缩）
+  els.uploadCoverBtn.addEventListener('click', () => els.coverInput.click());
+  els.coverInput.addEventListener('change', async () => {
+    const file = els.coverInput.files && els.coverInput.files[0];
+    els.coverInput.value = ''; // 允许重复选择同一文件
+    if (!file) return;
+    if (!file.type || file.type.indexOf('image/') !== 0) {
+      showToast('请选择图片文件');
+      return;
+    }
+    try {
+      modalCover = await compressImage(file, COVER_MAX_DIM, COVER_QUALITY);
+      updateCoverPreview();
+    } catch (err) {
+      showToast('图片读取失败，请换一张试试');
+    }
+  });
+  els.removeCoverBtn.addEventListener('click', () => {
+    modalCover = null;
+    updateCoverPreview();
+  });
+
+  // 星级评分（再次点击同一颗星可清除）
+  els.starRating.addEventListener('click', e => {
+    const btn = e.target.closest('.star-btn');
+    if (!btn) return;
+    const v = Number(btn.dataset.value);
+    modalRating = modalRating === v ? 0 : v;
+    renderModalStars();
+  });
+
+  // 标签输入
+  els.tagInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      addModalTag(els.tagInput.value);
+      els.tagInput.value = '';
+    } else if (e.key === 'Backspace' && !els.tagInput.value && modalTags.length) {
+      modalTags.pop();
+      renderModalTags();
+      renderTagSuggest();
+    }
+  });
+  els.tagChips.addEventListener('click', e => {
+    const dot = e.target.closest('.tag-dot');
+    if (dot) {
+      cycleTagColor(dot.dataset.tag);
+      renderModalTags();
+      renderTagSuggest();
+      render(); // 同步刷新书架卡片与筛选行的标签颜色
+      return;
+    }
+    const btn = e.target.closest('.tag-remove');
+    if (!btn) return;
+    modalTags = modalTags.filter(t => t !== btn.dataset.tag);
+    renderModalTags();
+    renderTagSuggest();
+  });
+  els.tagSuggest.addEventListener('click', e => {
+    const item = e.target.closest('.tag-suggest-item');
+    if (!item) return;
+    addModalTag(item.dataset.tag);
+  });
+
+  // 导出 / 复制
+  els.exportBtn.addEventListener('click', exportData);
+  els.copyDataBtn.addEventListener('click', copyDataToClipboard);
+
+  // 外观设置
+  els.settingsBtn.addEventListener('click', openSettings);
+  els.settingsCloseBtn.addEventListener('click', closeSettings);
+  els.uploadWallpaperBtn.addEventListener('click', () => els.wallpaperInput.click());
+  els.wallpaperInput.addEventListener('change', async () => {
+    const file = els.wallpaperInput.files && els.wallpaperInput.files[0];
+    els.wallpaperInput.value = ''; // 允许重复选择同一文件
+    if (!file) return;
+    if (!file.type || file.type.indexOf('image/') !== 0) {
+      showToast('请选择图片文件');
+      return;
+    }
+    try {
+      wallpaper.data = await compressImage(file, WALLPAPER_MAX_DIM, WALLPAPER_QUALITY);
+      if (wallpaper.dim === 0) wallpaper.dim = 35; // 首次设壁纸默认加轻遮罩，保证内容可读
+      applyWallpaper();
+      if (saveWallpaper()) showToast('壁纸已更新');
+    } catch (err) {
+      showToast('图片读取失败，请换一张试试');
+    }
+  });
+  els.resetWallpaperBtn.addEventListener('click', () => {
+    wallpaper = { data: null, blur: 0, dim: 0 };
+    applyWallpaper();
+    if (saveWallpaper()) showToast('已恢复默认背景');
+  });
+  els.blurRange.addEventListener('input', () => {
+    wallpaper.blur = Number(els.blurRange.value);
+    els.blurValue.textContent = wallpaper.blur + 'px';
+    document.documentElement.style.setProperty('--wp-blur', wallpaper.blur + 'px');
+    scheduleSaveWallpaper();
+  });
+  els.dimRange.addEventListener('input', () => {
+    wallpaper.dim = Number(els.dimRange.value);
+    els.dimValue.textContent = wallpaper.dim + '%';
+    document.documentElement.style.setProperty('--wp-dim', String(wallpaper.dim / 100));
+    scheduleSaveWallpaper();
+  });
+
+  // 主题切换
+  els.themeToggle.addEventListener('click', () => {
+    const cur = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    applyTheme(cur === 'dark' ? 'light' : 'dark');
+  });
+
+  // ---------- Markdown（轻量：标题 / 无序列表 / 粗体 / 链接） ----------
+  // 先分段转义再拼接，链接 URL 做协议白名单，杜绝 HTML 注入
+  function renderMarkdown(text) {
+    const raw = String(text || '');
+    if (!raw.trim()) return '<p class="md-empty">暂无内容，点击「编辑」写点什么吧</p>';
+    const lines = raw.split(/\r?\n/);
+    let html = '';
+    let inList = false;
+
+    const inline = function (s) {
+      let out = '';
+      const re = /\[([^\]]+)\]\(([^()\s]+)\)/g;
+      let last = 0, m;
+      while ((m = re.exec(s)) !== null) {
+        const label = m[1];
+        const url = m[2];
+        if (/^https?:\/\/[^\s"'<>]+$/i.test(url)) {
+          out += escapeHtml(s.slice(last, m.index)) +
+                 '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' +
+                 escapeHtml(label) + '</a>';
+        } else {
+          out += escapeHtml(s.slice(last, m.index)) + escapeHtml(m[0]);
+        }
+        last = m.index + m[0].length;
+      }
+      out += escapeHtml(s.slice(last));
+      return out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (/^-\s+/.test(trimmed) || /^\*\s+/.test(trimmed)) {
+        if (!inList) { html += '<ul>'; inList = true; }
+        html += '<li>' + inline(trimmed.replace(/^(-|\*)\s+/, '')) + '</li>';
+        continue;
+      }
+      if (inList) { html += '</ul>'; inList = false; }
+      if (!trimmed) continue;
+      if (/^###\s+/.test(trimmed) || /^##\s+/.test(trimmed)) {
+        html += '<h5>' + inline(trimmed.replace(/^#{2,3}\s+/, '')) + '</h5>';
+      } else if (/^#\s+/.test(trimmed)) {
+        html += '<h4>' + inline(trimmed.replace(/^#\s+/, '')) + '</h4>';
+      } else {
+        html += '<p>' + inline(lines[i]) + '</p>';
+      }
+    }
+    if (inList) html += '</ul>';
+    return html;
+  }
+
+  // ---------- 初始化 ----------
+  initTheme();
+  applyWallpaper();
+  renderViewSelect();
+  render();
+})();

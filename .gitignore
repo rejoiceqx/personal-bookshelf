@@ -1,0 +1,20 @@
+# 工具与本地配置
+.zcode/
+
+# 环境与敏感信息
+.env
+.env.*
+
+# 操作系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+
+# 日志与临时文件
+*.log
+*.tmp
