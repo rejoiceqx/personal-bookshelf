@@ -4,8 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="个人阅读角落：管理你的实体书与电子书">
+  <meta name="theme-color" content="#15111d">
+  <link rel="manifest" href="manifest.webmanifest">
   <title>我的阅读角落</title>
-  <link rel="stylesheet" href="style.css?v=1.2.2">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css?v=1.3.0">
 </head>
 <body>
   <!-- 自定义壁纸层（设置了壁纸时显示） -->
@@ -410,6 +414,15 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <noscript>本应用需要启用 JavaScript 才能使用。</noscript>
-  <script src="app.js?v=1.2.2"></script>
+  <script src="app.js?v=1.3.0"></script>
+  <script>
+    // PWA：注册 Service Worker（仅 http/https 下可用；file:// 直开不受影响）
+    if ('serviceWorker' in navigator &&
+        (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js').catch(function () { /* 无 SW 时按普通网页运行 */ });
+      });
+    }
+  </script>
 </body>
 </html>

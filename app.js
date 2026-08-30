@@ -32,7 +32,7 @@
   'use strict';
 
   // ---------- 常量 ----------
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const SCHEMA_VERSION = 3;
   const LIBRARY_KEY = 'bookshelf:books';
   const BACKUP_KEY = 'bookshelf_backup';
