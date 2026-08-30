@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="个人阅读角落：管理你的实体书与电子书">
   <title>我的阅读角落</title>
-  <link rel="stylesheet" href="style.css?v=20260830">
+  <link rel="stylesheet" href="style.css?v=1.1.0">
 </head>
 <body>
   <!-- 自定义壁纸层（设置了壁纸时显示） -->
@@ -46,6 +46,26 @@
           <button class="pill" type="button" data-filter="read">已读</button>
         </div>
         <div class="tag-filters" id="tagFilters" hidden></div>
+        <div class="more-filters">
+          <select class="view-select" id="ratingSelect" title="按评分筛选">
+            <option value="">不限评分</option>
+            <option value="none">未评分</option>
+            <option value="5">5 星</option>
+            <option value="4">4 星及以上</option>
+            <option value="3">3 星及以上</option>
+            <option value="2">2 星及以上</option>
+            <option value="1">1 星及以上</option>
+          </select>
+          <select class="view-select" id="sortSelect" title="排序方式">
+            <option value="default">默认排序</option>
+            <option value="purchase-desc">购买日期 · 新→旧</option>
+            <option value="purchase-asc">购买日期 · 旧→新</option>
+            <option value="finish-desc">完成日期 · 新→旧</option>
+            <option value="finish-asc">完成日期 · 旧→新</option>
+            <option value="rating-desc">评分 · 高→低</option>
+            <option value="rating-asc">评分 · 低→高</option>
+          </select>
+        </div>
       </div>
       <div class="toolbar-right">
         <span class="result-count" id="resultCount"></span>
@@ -196,7 +216,11 @@
     <div class="modal modal-detail" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
       <div class="modal-header">
         <h2 id="detailTitle">书籍详情</h2>
-        <button class="icon-btn" id="detailCloseBtn" type="button" aria-label="关闭">✕</button>
+        <div class="detail-nav">
+          <button class="icon-btn" id="detailPrevBtn" type="button" title="上一本" aria-label="上一本">←</button>
+          <button class="icon-btn" id="detailNextBtn" type="button" title="下一本" aria-label="下一本">→</button>
+          <button class="icon-btn" id="detailCloseBtn" type="button" aria-label="关闭">✕</button>
+        </div>
       </div>
       <div class="detail-body" id="detailBody"></div>
       <div class="detail-progress-edit" id="detailProgressEdit">
@@ -221,6 +245,10 @@
             <input type="number" id="detailProgressTotal" min="0" max="1000000" placeholder="总量" aria-label="进度总量">
             <input type="text" id="detailProgressUnit" maxlength="6" placeholder="单位" aria-label="自定义单位" hidden>
           </div>
+        </div>
+        <div class="history-block" id="historyBlock" hidden>
+          <label>阅读历史</label>
+          <div class="history-list" id="historyList"></div>
         </div>
       </div>
       <div class="detail-notes">
@@ -320,6 +348,7 @@
           <div class="stat-cell"><span class="stat-num" id="statUnread">0</span><span class="stat-label">未读</span></div>
           <div class="stat-cell"><span class="stat-num" id="statAvg">—</span><span class="stat-label">平均评分</span></div>
         </div>
+        <div class="stats-pages-line" id="statsPagesLine">按阅读历史累计页数：本月 <span class="stat-num-sm" id="statPagesMonth">0</span> 页 · 今年 <span class="stat-num-sm" id="statPagesYear">0</span> 页</div>
         <div class="stats-tags">
           <label>读完书籍的标签分布</label>
           <div id="statsTags"></div>
@@ -345,7 +374,17 @@
           <label for="seriesDescInput">描述（可选）</label>
           <input type="text" id="seriesDescInput" maxlength="100" placeholder="一句话介绍这个系列">
         </div>
+        <div class="form-row">
+          <label for="seriesSortSelect">系列内排序</label>
+          <select id="seriesSortSelect">
+            <option value="added">添加顺序</option>
+            <option value="purchase">出版时间</option>
+            <option value="readorder">阅读顺序</option>
+            <option value="custom">自定义排序（书架顺序）</option>
+          </select>
+        </div>
         <div class="series-progress" id="seriesTotalProgress"></div>
+        <div class="series-counts" id="seriesCounts"></div>
         <div class="series-books" id="seriesBookList"></div>
         <div class="modal-footer">
           <button class="btn btn-danger" id="seriesDeleteBtn" type="button">删除系列</button>
@@ -371,6 +410,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <noscript>本应用需要启用 JavaScript 才能使用。</noscript>
-  <script src="app.js?v=20260830"></script>
+  <script src="app.js?v=1.1.0"></script>
 </body>
 </html>

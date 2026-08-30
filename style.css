@@ -1426,6 +1426,107 @@ body.batch-mode .card { cursor: pointer; }
   font-family: inherit;
 }
 
+/* ---------- v1.1：详情导航 / 更多筛选 / 阅读历史 / 动画打磨 ---------- */
+.detail-nav { display: flex; gap: 6px; }
+.detail-nav .icon-btn { font-size: 14px; }
+
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.icon-btn:disabled:hover { background: var(--surface); border-color: var(--border); }
+
+.more-filters {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 卡片键盘焦点（与悬停同观感，克制） */
+.card:focus {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: var(--glow);
+}
+
+/* 批量选中状态更明显 */
+body.batch-mode .card:not(.selected) { opacity: 0.55; }
+.card.selected {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(201, 162, 75, 0.4), var(--shadow-sm);
+}
+
+/* 弹窗关闭过渡 */
+.modal-overlay.modal-closing {
+  animation: overlayOut 0.16s ease forwards;
+  pointer-events: none;
+}
+.modal-overlay.modal-closing .modal {
+  animation: modalOut 0.16s ease forwards;
+}
+@keyframes overlayOut { to { opacity: 0; } }
+@keyframes modalOut {
+  to { opacity: 0; transform: translateY(14px) scale(0.98); }
+}
+
+/* 统计：阅读页数 */
+.stats-pages-line {
+  font-size: 13px;
+  color: var(--text-2);
+  margin: -8px 0 16px;
+}
+.stat-num-sm {
+  color: var(--gold);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 系列概览与书列表 */
+.series-counts {
+  font-size: 13px;
+  color: var(--text-2);
+  margin-bottom: 10px;
+}
+.series-book-row .progress-text { flex: none; }
+.series-book-row .series-book-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+/* 阅读历史时间线（详情弹窗） */
+.history-block { margin-top: 14px; }
+.history-block > label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.history-list {
+  max-height: 132px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--input-bg);
+  padding: 6px 12px;
+}
+.history-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--text-2);
+  border-bottom: 1px dashed var(--border);
+}
+.history-item:last-child { border-bottom: none; }
+.history-item .history-dot {
+  color: var(--gold);
+  margin-right: 6px;
+}
+
 /* ---------- 响应式 ---------- */
 @media (max-width: 640px) {
   .header-inner { padding: 12px 16px; gap: 10px; }
@@ -1437,5 +1538,9 @@ body.batch-mode .card { cursor: pointer; }
 
 @media (max-width: 460px) {
   .two-col, .three-col { grid-template-columns: 1fr; }
-  .view-select { max-width: 110px; }
+  .view-select { flex: 1 1 130px; max-width: none; }
+  .toolbar-right { gap: 8px; }
+  .batch-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .batch-count { text-align: center; }
+  .batch-actions { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
 }
