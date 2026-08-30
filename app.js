@@ -1,35 +1,39 @@
 /* ============================================================
-   个人阅读角落 — 逻辑 v1.1.0
-   纯前端 + localStorage，无后端依赖。
+   个人阅读角落 — 逻辑 v1.2.0
+   纯前端，无后端依赖。
 
-   存储键一览：
-   - bookshelf:books      { schemaVersion, books[] }（旧版裸数组自动兼容）
-   - bookshelf:series     系列 [{ id, name, desc, createdAt }]
-   - bookshelf:goal       年度目标 { year, target }
-   - bookshelf:views      自定义视图 [{ name, filter, tag, series, rating, sort }]
-   - bookshelf:tagColors  标签颜色 { 标签: 色名 }
-   - bookshelf:meta       { lastExportAt }
-   - bookshelf:wallpaper  { data, blur, dim }
-   - bookshelf:theme      'light' | 'dark'
-   - bookshelf_backup     导入前的临时备份（导入成功后清理）
+   存储结构（v1.2 起主用 IndexedDB，库名 bookshelf-db，三个对象仓）：
+   - books     书籍数据（记录内 cover 恒为 null，封面图片见 covers 仓）
+   - covers    封面图片 Blob，按书籍 id 关联 { id, blob }
+   - settings  设置类数据 { key, value }：schemaVersion / series / views /
+               tagColors / goal / meta / wallpaper（data 为 Blob）/ theme
 
-   书籍字段（schemaVersion 2，旧数据自动补默认值）：
+   数据版本：settings 仓 schemaVersion 记录（当前 3）。
+   首次启动检测到旧版 localStorage（v1.1 及更早）数据时自动迁移：
+   单事务整体写入，事务内落版本标记，成功与否原子生效；失败不写标记、
+   不动旧数据，下次启动自动重试。旧 localStorage 数据迁移后保留不删，
+   作为迁移前的安全副本。
+
+   兼容回退：浏览器不支持 IndexedDB 或打开失败时（如部分浏览器的
+   file:// 场景），自动退回 v1.1 的 localStorage 存储方式（封面内嵌
+   dataURL 字符串，键名与 v1.1 完全一致），行为与数据格式不变。
+
+   书籍字段（schemaVersion 3；导出 JSON 中 cover 为 dataURL，与 v1.1 一致）：
    { id, title, author, publisher, purchaseDate, type, status, rating,
      notes, cover, tags[], progress{type,value,total,unit},
      history[{time, progress}], startDate, finishDate,
      seriesId, order, createdAt }
 
-   [扩展预留] 数据量增大后可将 readLibrary/writeLibrary 切换到 IndexedDB
-   （接口形状不变，仅替换存储后端；封面可改为 Blob 分库存放）。
-   卡片列表当前为“全量渲染 + 封面懒加载”，数据量大后可在 render() 处
-   替换为窗口化渲染（虚拟滚动预留）。
+   [扩展预留] 书籍卡片当前为“全量渲染 + 封面懒加载”，数据量大后可在
+   render() 处替换为窗口化渲染；封面 objectURL 按书籍 id 缓存，
+   render() 时清理失效项。
    ============================================================ */
 (function () {
   'use strict';
 
   // ---------- 常量 ----------
-  const APP_VERSION = '1.1.0';
-  const SCHEMA_VERSION = 2;
+  const APP_VERSION = '1.2.0';
+  const SCHEMA_VERSION = 3;
   const LIBRARY_KEY = 'bookshelf:books';
   const BACKUP_KEY = 'bookshelf_backup';
   const META_KEY = 'bookshelf:meta';
@@ -39,6 +43,10 @@
   const TAGCOLORS_KEY = 'bookshelf:tagColors';
   const THEME_KEY = 'bookshelf:theme';
   const WALLPAPER_KEY = 'bookshelf:wallpaper';
+
+  // IndexedDB（主存储）：库名 / 版本 / 对象仓见文件头说明
+  const IDB_NAME = 'bookshelf-db';
+  const IDB_VERSION = 1;
 
   const COVER_MAX_DIM = 500;      // 封面最长边（px），强制压缩控制存储
   const COVER_QUALITY = 0.75;     // 封面 JPEG 质量
@@ -196,12 +204,14 @@
   };
 
   // ---------- 状态 ----------
-  let books = loadBooks();
-  let series = normalizeSeriesList(loadJSON(SERIES_KEY, []));
-  let views = loadViews();
-  let tagColors = loadTagColors();
-  let meta = loadJSON(META_KEY, {}) || {};
-  let goal = loadGoal();
+  // 数据在 boot() → initStorage() 完成后加载；此处先声明空值。
+  // storageReady 之前所有持久化写入静默跳过，避免加载完成前被默认值覆盖。
+  let books = [];
+  let series = [];
+  let views = [];
+  let tagColors = {};
+  let meta = {};
+  let goal = { year: new Date().getFullYear(), target: 0 };
 
   let currentFilter = 'all';
   let activeTag = null;        // 当前选中的标签筛选；null 表示不限
@@ -224,8 +234,10 @@
   let batchMode = false;       // 批量多选模式
   let selectedIds = new Set(); // 批量模式选中的书 id
 
-  let wallpaper = loadWallpaper(); // 外观设置：{ data, blur, dim }
+  let wallpaper = { data: null, blur: 0, dim: 0 }; // 外观设置：IndexedDB 模式下 data 为 Blob，回退模式为 dataURL
   let wallpaperSaveTimer = null;
+  let themePref = 'dark';       // 当前主题，initStorage() 加载
+  let storageReady = false;     // initStorage() 完成后才允许持久化写入
 
   // ============================================================
   // 数据层（读 / 写 / 校验集中在此，界面层不直接碰 localStorage）
@@ -246,6 +258,257 @@
       return true;
     } catch (e) {
       return false;
+    }
+  }
+
+  // ============================================================
+  // 存储后端：主用 IndexedDB（books / covers / settings 三仓），
+  // 不可用时回退 v1.1 的 localStorage。
+  // 应用始终以内存中的 books / series / ... 为准，保存时整体落库：
+  // 书籍 + 封面在单个事务内 clear + putAll，天然清理孤儿封面；
+  // Blob 结构克隆按引用传递，重复写入开销很小。
+  // ============================================================
+
+  let storageMode = 'ls';       // 'idb' | 'ls'，initStorage() 内确定
+  let db = null;
+  let idbOpenFailed = false;    // 打开失败（区别于环境不支持），用于回退提示
+
+  const LS_KEY_OF_SETTING = {
+    series: SERIES_KEY, views: VIEWS_KEY, tagColors: TAGCOLORS_KEY,
+    goal: GOAL_KEY, meta: META_KEY, wallpaper: WALLPAPER_KEY, theme: THEME_KEY
+  };
+
+  function idbReq(req) {
+    return new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('IndexedDB 请求失败'));
+    });
+  }
+
+  function txDone(tx) {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB 事务失败'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB 事务中止'));
+    });
+  }
+
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      let req;
+      try {
+        req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      } catch (e) { reject(e); return; }
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains('books')) d.createObjectStore('books', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('covers')) d.createObjectStore('covers', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('settings')) d.createObjectStore('settings', { keyPath: 'key' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('IndexedDB 打开失败'));
+      req.onblocked = () => reject(new Error('IndexedDB 被其他标签页占用'));
+    });
+  }
+
+  async function idbReadAll() {
+    const tx = db.transaction(['books', 'covers', 'settings'], 'readonly');
+    const r = await Promise.all([
+      idbReq(tx.objectStore('books').getAll()),
+      idbReq(tx.objectStore('covers').getAll()),
+      idbReq(tx.objectStore('settings').getAll())
+    ]);
+    const settings = {};
+    r[2].forEach(rec => { if (rec && rec.key) settings[rec.key] = rec.value; });
+    return { bookRecs: r[0], coverRecs: r[1], settings: settings };
+  }
+
+  // 书籍落库副本：cover 字段恒为 null，图片本体在 covers 仓
+  function bookStoreRecord(b) {
+    const rec = Object.assign({}, b);
+    rec.cover = null;
+    return rec;
+  }
+
+  function idbPersistBooks() {
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction(['books', 'covers'], 'readwrite');
+        const bs = tx.objectStore('books');
+        const cs = tx.objectStore('covers');
+        bs.clear();
+        cs.clear();
+        books.forEach(b => {
+          bs.put(bookStoreRecord(b));
+          if (b.cover instanceof Blob) cs.put({ id: b.id, blob: b.cover });
+        });
+        txDone(tx).then(() => resolve(true), () => resolve(false));
+      } catch (e) { resolve(false); }
+    });
+  }
+
+  function idbSaveSetting(key, value) {
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction('settings', 'readwrite');
+        tx.objectStore('settings').put({ key: key, value: value });
+        txDone(tx).then(() => resolve(true), () => resolve(false));
+      } catch (e) { resolve(false); }
+    });
+  }
+
+  // 设置类数据统一写入口（series / views / tagColors / goal / meta / wallpaper）
+  function saveSetting(key, value) {
+    if (!storageReady) return;
+    if (storageMode === 'idb') {
+      idbSaveSetting(key, value).then(ok => {
+        if (!ok) showToast('保存失败：数据写入出错');
+      });
+    } else {
+      try {
+        localStorage.setItem(LS_KEY_OF_SETTING[key], JSON.stringify(value));
+      } catch (e) {
+        showToast('保存失败：浏览器存储空间不足');
+      }
+    }
+  }
+
+  // 书籍 + 系列一起落库并等待结果（导入回滚需要确定的成败）
+  async function persistAllWithSeries() {
+    if (storageMode === 'idb') {
+      const okBooks = await idbPersistBooks();
+      const okSeries = await idbSaveSetting('series', series);
+      return okBooks && okSeries;
+    }
+    try {
+      writeLibrary(books);
+    } catch (e) {
+      return false;
+    }
+    return saveJSON(SERIES_KEY, series);
+  }
+
+  // v1.1（localStorage）→ v1.2（IndexedDB）一次性迁移：
+  // 读旧键 → 规范化（封面 dataURL 转 Blob）→ 单事务写入（含版本标记）。
+  // 任何一步失败都不写标记、不改旧数据，下次启动自动重试；
+  // 旧 localStorage 数据迁移成功后也原样保留，作为安全副本。
+  async function migrateLocalStorageIntoIdb() {
+    try {
+      const lib = readLibraryRaw();
+      const migBooks = lib.books.map(normalizeBook).filter(Boolean);
+      const migSeries = normalizeSeriesList(loadJSON(SERIES_KEY, []));
+      const migViews = normalizeViewList(loadJSON(VIEWS_KEY, []));
+      const migTagColors = normalizeTagColors(loadJSON(TAGCOLORS_KEY, {}));
+      let migMeta = loadJSON(META_KEY, {});
+      if (!migMeta || typeof migMeta !== 'object' || Array.isArray(migMeta)) migMeta = {};
+      const migGoal = normalizeGoal(loadJSON(GOAL_KEY, null));
+      const migWallpaper = normalizeWallpaper(loadJSON(WALLPAPER_KEY, null), true);
+      if (migWallpaper.data) {
+        const blob = dataURLToBlob(migWallpaper.data);
+        migWallpaper.data = blob || null; // 转换失败仅放弃壁纸，不阻断迁移
+      }
+      let migTheme = null;
+      try { migTheme = localStorage.getItem(THEME_KEY); } catch (e) { /* 忽略 */ }
+      if (migTheme !== 'light' && migTheme !== 'dark') migTheme = 'dark';
+      const metaOut = Object.assign({}, migMeta, { migratedToIdb: Date.now() });
+
+      const tx = db.transaction(['books', 'covers', 'settings'], 'readwrite');
+      const bs = tx.objectStore('books');
+      const cs = tx.objectStore('covers');
+      const ss = tx.objectStore('settings');
+      bs.clear();
+      cs.clear();
+      migBooks.forEach(b => {
+        bs.put(bookStoreRecord(b));
+        if (b.cover instanceof Blob) cs.put({ id: b.id, blob: b.cover });
+      });
+      ss.put({ key: 'series', value: migSeries });
+      ss.put({ key: 'views', value: migViews });
+      ss.put({ key: 'tagColors', value: migTagColors });
+      ss.put({ key: 'goal', value: migGoal });
+      ss.put({ key: 'wallpaper', value: migWallpaper });
+      ss.put({ key: 'theme', value: migTheme });
+      ss.put({ key: 'meta', value: metaOut });
+      ss.put({ key: 'schemaVersion', value: SCHEMA_VERSION });
+      await txDone(tx);
+      // 在旧存储的 meta 里留标记：日后若 IndexedDB 打开失败回退，可提示数据可能过期
+      try { localStorage.setItem(META_KEY, JSON.stringify(metaOut)); } catch (e) { /* 仅影响回退提示 */ }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 启动加载：确定后端 → 首次运行时迁移 → 全量读入内存
+  async function initStorage() {
+    let useIdb = false;
+    try { useIdb = typeof indexedDB !== 'undefined' && indexedDB !== null; } catch (e) { useIdb = false; }
+    if (useIdb) {
+      try {
+        db = await openDb();
+        storageMode = 'idb';
+      } catch (e) {
+        db = null;
+        idbOpenFailed = true;
+        storageMode = 'ls';
+      }
+    }
+
+    if (storageMode === 'idb') {
+      try {
+        let all = await idbReadAll();
+        if (all.settings.schemaVersion == null) {
+          const ok = await migrateLocalStorageIntoIdb();
+          if (!ok) {
+            storageMode = 'ls'; // 迁移失败：回退旧存储，下次启动重试
+          } else {
+            all = await idbReadAll(); // 回读校验迁移结果
+          }
+        }
+        if (storageMode === 'idb') {
+          const coverMap = new Map();
+          all.coverRecs.forEach(r => {
+            if (r && r.id && r.blob instanceof Blob) coverMap.set(r.id, r.blob);
+          });
+          books = all.bookRecs.map(normalizeBook).filter(Boolean);
+          books.forEach(b => {
+            if (!b.cover) {
+              const blob = coverMap.get(b.id);
+              if (blob) b.cover = blob;
+            }
+          });
+          series = normalizeSeriesList(all.settings.series || []);
+          views = normalizeViewList(all.settings.views || []);
+          tagColors = normalizeTagColors(all.settings.tagColors);
+          meta = (all.settings.meta && typeof all.settings.meta === 'object' && !Array.isArray(all.settings.meta))
+            ? all.settings.meta : {};
+          goal = normalizeGoal(all.settings.goal);
+          wallpaper = normalizeWallpaper(all.settings.wallpaper, false);
+          themePref = (all.settings.theme === 'light' || all.settings.theme === 'dark') ? all.settings.theme : 'dark';
+          return;
+        }
+      } catch (e) {
+        db = null;
+        idbOpenFailed = true;
+        storageMode = 'ls';
+      }
+    }
+
+    // localStorage 模式（回退或旧环境）：v1.1 原有读取路径
+    books = loadBooks();
+    series = normalizeSeriesList(loadJSON(SERIES_KEY, []));
+    views = loadViews();
+    tagColors = loadTagColors();
+    meta = loadJSON(META_KEY, {}) || {};
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) meta = {};
+    goal = loadGoal();
+    wallpaper = normalizeWallpaper(loadJSON(WALLPAPER_KEY, null), true);
+    let storedTheme = null;
+    try { storedTheme = localStorage.getItem(THEME_KEY); } catch (e) { /* 忽略 */ }
+    themePref = (storedTheme === 'light' || storedTheme === 'dark') ? storedTheme : 'dark';
+    if (idbOpenFailed && meta.migratedToIdb) {
+      // 曾成功迁移过，如今 IndexedDB 打不开：当前显示的是迁移前旧数据，需提醒
+      setTimeout(() => showToast('IndexedDB 不可用，已切换为兼容模式，显示的可能是迁移前的旧数据'), 400);
     }
   }
 
@@ -283,12 +546,17 @@
   }
 
   function saveBooks() {
-    try {
-      writeLibrary(books);
-      return true;
-    } catch (e) {
-      showToast('保存失败：浏览器存储空间不足');
-      return false;
+    if (!storageReady) return;
+    if (storageMode === 'idb') {
+      idbPersistBooks().then(ok => {
+        if (!ok) showToast('保存失败：数据写入出错');
+      });
+    } else {
+      try {
+        writeLibrary(books);
+      } catch (e) {
+        showToast('保存失败：浏览器存储空间不足');
+      }
     }
   }
 
@@ -353,11 +621,39 @@
           ctx.fillStyle = '#ffffff'; // PNG 透明区域转 JPEG 时垫白底
           ctx.fillRect(0, 0, w, h);
           ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', quality));
+          if (storageMode === 'idb') {
+            // IndexedDB 模式：直接产出 Blob，避免 base64 膨胀
+            canvas.toBlob(b => (b ? resolve(b) : reject(new Error('图片编码失败'))), 'image/jpeg', quality);
+          } else {
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          }
         };
         img.src = reader.result;
       };
       reader.readAsDataURL(file);
+    });
+  }
+
+  // dataURL（base64）→ Blob；非 base64 或解析失败返回 null
+  function dataURLToBlob(dataURL) {
+    const m = /^data:([^;,]+);base64,(.*)$/.exec(String(dataURL));
+    if (!m) return null;
+    try {
+      const bin = atob(m[2]);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: m[1] });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function blobToDataURL(blob) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(r.error || new Error('读取失败'));
+      r.readAsDataURL(blob);
     });
   }
 
@@ -390,6 +686,19 @@
     return { time: Math.round(time), progress: progress };
   }
 
+  // 封面统一形态：IndexedDB 模式为 Blob（存 covers 仓），回退模式为 dataURL 字符串
+  function normalizeCover(c) {
+    if (c instanceof Blob) {
+      if (storageMode !== 'idb') return null; // 回退模式不支持 Blob，正常流程不会出现
+      return (c.type && c.type.indexOf('image/') === 0) ? c : null;
+    }
+    if (typeof c === 'string' && c.indexOf('data:image') === 0) {
+      if (storageMode !== 'idb') return c;
+      return dataURLToBlob(c); // 导入 / 迁移的 dataURL 在此转为 Blob
+    }
+    return null;
+  }
+
   function normalizeBook(raw) {
     if (!raw || typeof raw !== 'object') return null;
     let tags = Array.isArray(raw.tags) ? raw.tags : [];
@@ -411,7 +720,7 @@
       status: STATUS_LABELS[raw.status] ? raw.status : 'unread',
       rating: clampInt(raw.rating, 0, 5) || 0,
       notes: String(raw.notes || '').slice(0, 500),
-      cover: (typeof raw.cover === 'string' && raw.cover.indexOf('data:image') === 0) ? raw.cover : null,
+      cover: normalizeCover(raw.cover),
       tags: tags,
       progress: normalizeProgress(raw.progress, pagesRead, pagesTotal),
       history: Array.isArray(raw.history)
@@ -481,11 +790,7 @@
   }
 
   function saveSeries() {
-    if (!saveJSON(SERIES_KEY, series)) {
-      showToast('保存失败：浏览器存储空间不足');
-      return false;
-    }
-    return true;
+    saveSetting('series', series);
   }
 
   // ---------- 进度 ----------
@@ -533,9 +838,12 @@
   }
 
   // ---------- 标签与颜色 ----------
-  function loadTagColors() {
-    const c = loadJSON(TAGCOLORS_KEY, {});
+  function normalizeTagColors(c) {
     return (c && typeof c === 'object' && !Array.isArray(c)) ? c : {};
+  }
+
+  function loadTagColors() {
+    return normalizeTagColors(loadJSON(TAGCOLORS_KEY, {}));
   }
 
   function tagColor(tag) {
@@ -549,7 +857,7 @@
   function cycleTagColor(tag) {
     const next = TAG_PALETTE[(TAG_PALETTE.indexOf(tagColor(tag)) + 1) % TAG_PALETTE.length];
     tagColors[tag] = next;
-    saveJSON(TAGCOLORS_KEY, tagColors);
+    saveSetting('tagColors', tagColors);
     return next;
   }
 
@@ -571,13 +879,13 @@
     if (Object.prototype.hasOwnProperty.call(tagColors, oldName)) {
       tagColors[newName] = tagColors[oldName];
       delete tagColors[oldName];
-      saveJSON(TAGCOLORS_KEY, tagColors);
+      saveSetting('tagColors', tagColors);
     }
     let viewChanged = false;
     views.forEach(v => {
       if (v.tag === oldName) { v.tag = newName; viewChanged = true; }
     });
-    if (viewChanged) saveJSON(VIEWS_KEY, views);
+    if (viewChanged) saveSetting('views', views);
     if (activeTag === oldName) activeTag = newName;
     if (modalTags.indexOf(oldName) >= 0) {
       modalTags = modalTags.map(t => (t === oldName ? newName : t));
@@ -585,10 +893,9 @@
   }
 
   // ---------- 自定义视图 ----------
-  function loadViews() {
-    const v = loadJSON(VIEWS_KEY, []);
-    if (!Array.isArray(v)) return [];
-    return v
+  function normalizeViewList(list) {
+    if (!Array.isArray(list)) return [];
+    return list
       .filter(x => x && typeof x.name === 'string' && x.name.trim())
       .slice(0, 20)
       .map(x => ({
@@ -599,6 +906,10 @@
         rating: (typeof x.rating === 'string' || typeof x.rating === 'number') ? String(x.rating) : '',
         sort: SORT_KEYS.indexOf(x.sort) >= 0 ? x.sort : 'default'
       }));
+  }
+
+  function loadViews() {
+    return normalizeViewList(loadJSON(VIEWS_KEY, []));
   }
 
   function renderViewSelect() {
@@ -771,11 +1082,37 @@
            '</div>';
   }
 
+  // 封面地址：回退模式直接用 dataURL；IndexedDB 模式按书籍 id 缓存 objectURL，
+  // 同一 id 换了 Blob（重新上传）时自动重建，render 时清理已删除书籍的条目
+  const coverUrls = new Map(); // bookId -> { src, blob }
+  function coverSrcOf(book) {
+    if (!book.cover) return '';
+    if (typeof book.cover === 'string') return book.cover;
+    let e = coverUrls.get(book.id);
+    if (!e || e.blob !== book.cover) {
+      if (e) URL.revokeObjectURL(e.src);
+      e = { src: URL.createObjectURL(book.cover), blob: book.cover };
+      coverUrls.set(book.id, e);
+    }
+    return e.src;
+  }
+
+  function pruneCoverUrls() {
+    if (!coverUrls.size) return;
+    const alive = new Set(books.map(b => b.id));
+    coverUrls.forEach((e, id) => {
+      if (!alive.has(id)) {
+        URL.revokeObjectURL(e.src);
+        coverUrls.delete(id);
+      }
+    });
+  }
+
   function createCardHtml(book) {
     const title = book.title || '未命名';
     // 封面懒加载：src 延迟到进入视口再赋值（见 setupLazyCovers）；加载失败自动降级为占位封面
     const cover = book.cover
-      ? '<img class="card-cover-img" data-src="' + book.cover + '" alt="' + escapeHtml(title) + ' 封面">'
+      ? '<img class="card-cover-img" data-src="' + escapeHtml(coverSrcOf(book)) + '" alt="' + escapeHtml(title) + ' 封面">'
       : coverPlaceholderHtml(book, 'card-cover-placeholder');
 
     // 标签芯片：最多显示 2 个，其余折叠
@@ -876,6 +1213,7 @@
   }
 
   function render() {
+    pruneCoverUrls(); // 已删除书籍的封面 objectURL 及时回收
     // 活动标签可能已随书籍删除/修改而消失
     const allTags = getAllTags();
     if (activeTag && allTags.indexOf(activeTag) < 0) {
@@ -922,44 +1260,54 @@
   }
 
   // ---------- 主题 ----------
+  function persistTheme(theme) {
+    if (!storageReady) return;
+    if (storageMode === 'idb') {
+      idbSaveSetting('theme', theme).then(() => {});
+    } else {
+      try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* 忽略 */ }
+    }
+  }
+
   function applyTheme(theme) {
+    themePref = theme;
     document.documentElement.dataset.theme = theme;
     els.themeToggle.textContent = theme === 'dark' ? '☀️' : '🌙';
     els.themeToggle.setAttribute('aria-label',
       theme === 'dark' ? '切换到浅色模式' : '切换到深色模式');
-    try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* 忽略 */ }
-  }
-
-  function initTheme() {
-    let theme = null;
-    try { theme = localStorage.getItem(THEME_KEY); } catch (e) { /* 忽略 */ }
-    if (theme !== 'light' && theme !== 'dark') {
-      theme = 'dark'; // 默认进入深色哥特模式
-    }
-    applyTheme(theme);
+    persistTheme(theme);
   }
 
   // ---------- 壁纸 / 外观 ----------
-  function loadWallpaper() {
-    try {
-      const raw = localStorage.getItem(WALLPAPER_KEY);
-      if (!raw) return { data: null, blur: 0, dim: 0 };
-      const w = JSON.parse(raw);
-      return {
-        data: (typeof w.data === 'string' && w.data.indexOf('data:image') === 0) ? w.data : null,
-        blur: clampInt(w.blur, 0, 20) || 0,
-        dim: clampInt(w.dim, 0, 90) || 0
-      };
-    } catch (e) {
-      return { data: null, blur: 0, dim: 0 };
+  // 壁纸规范化：IndexedDB 模式存 Blob；allowDataURL 为真时接受旧格式 dataURL
+  function normalizeWallpaper(w, allowDataURL) {
+    const base = { data: null, blur: 0, dim: 0 };
+    if (!w || typeof w !== 'object') return base;
+    let data = null;
+    if (w.data instanceof Blob && w.data.type && w.data.type.indexOf('image/') === 0) data = w.data;
+    else if (allowDataURL && typeof w.data === 'string' && w.data.indexOf('data:image') === 0) data = w.data;
+    return { data: data, blur: clampInt(w.blur, 0, 20) || 0, dim: clampInt(w.dim, 0, 90) || 0 };
+  }
+
+  // 壁纸地址：回退模式直接用 dataURL；IndexedDB 模式按 Blob 身份缓存 objectURL
+  let wallpaperUrlEntry = null;
+  function wallpaperSrc() {
+    const d = wallpaper.data;
+    if (!d) return '';
+    if (typeof d === 'string') return d;
+    if (!wallpaperUrlEntry || wallpaperUrlEntry.blob !== d) {
+      if (wallpaperUrlEntry) URL.revokeObjectURL(wallpaperUrlEntry.src);
+      wallpaperUrlEntry = { src: URL.createObjectURL(d), blob: d };
     }
+    return wallpaperUrlEntry.src;
   }
 
   function applyWallpaper() {
-    if (wallpaper.data) {
+    const src = wallpaperSrc();
+    if (src) {
       els.wallpaperLayer.hidden = false;
-      els.wallpaperImg.style.backgroundImage = 'url("' + wallpaper.data + '")';
-      els.wallpaperThumb.style.backgroundImage = 'url("' + wallpaper.data + '")';
+      els.wallpaperImg.style.backgroundImage = 'url("' + src + '")';
+      els.wallpaperThumb.style.backgroundImage = 'url("' + src + '")';
       els.wallpaperThumb.classList.add('has-image');
     } else {
       els.wallpaperLayer.hidden = true;
@@ -976,13 +1324,7 @@
   }
 
   function saveWallpaper() {
-    try {
-      localStorage.setItem(WALLPAPER_KEY, JSON.stringify(wallpaper));
-      return true;
-    } catch (e) {
-      showToast('壁纸保存失败：浏览器存储空间不足');
-      return false;
-    }
+    saveSetting('wallpaper', wallpaper);
   }
 
   function scheduleSaveWallpaper() {
@@ -991,19 +1333,39 @@
   }
 
   function estimateStorageKB() {
-    let chars = 0;
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k.indexOf('bookshelf') === 0 || k === BACKUP_KEY) {
-        chars += k.length + (localStorage.getItem(k) || '').length;
+    if (storageMode === 'ls') {
+      let chars = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k.indexOf('bookshelf') === 0 || k === BACKUP_KEY) {
+          chars += k.length + (localStorage.getItem(k) || '').length;
+        }
       }
+      return Math.max(1, Math.round(chars * 2 / 1024)); // UTF-16 约 2 字节/字符
     }
-    return Math.max(1, Math.round(chars * 2 / 1024)); // UTF-16 约 2 字节/字符
+    // IndexedDB 模式：书籍记录 + 封面 Blob + 主要设置，内存估算
+    let bytes = 0;
+    books.forEach(b => {
+      bytes += JSON.stringify(bookStoreRecord(b)).length * 2;
+      if (b.cover instanceof Blob) bytes += b.cover.size;
+    });
+    bytes += JSON.stringify(series).length * 2 + JSON.stringify(views).length * 2;
+    if (wallpaper.data instanceof Blob) bytes += wallpaper.data.size;
+    return Math.max(1, Math.round(bytes / 1024));
   }
 
   function updateSettingsDataInfo() {
-    els.storageEstimate.textContent =
-      '书架数据占用约 ' + estimateStorageKB() + ' KB（localStorage 总配额约 5 MB）';
+    const kb = estimateStorageKB();
+    els.storageEstimate.textContent = '书架数据占用约 ' + kb + ' KB' +
+      (storageMode === 'idb' ? '（IndexedDB 存储）' : '（localStorage 总配额约 5 MB）');
+    if (storageMode === 'idb' && navigator.storage && navigator.storage.estimate) {
+      navigator.storage.estimate().then(est => {
+        if (est && est.quota) {
+          els.storageEstimate.textContent = '书架数据占用约 ' + kb +
+            ' KB（IndexedDB 存储，站点配额约 ' + Math.round(est.quota / 1048576) + ' MB）';
+        }
+      }).catch(() => { /* 拿不到配额就保留基础文案 */ });
+    }
     if (meta.lastExportAt) {
       const days = Math.floor((Date.now() - meta.lastExportAt) / 86400000);
       els.lastExportInfo.textContent = '上次导出：' + new Date(meta.lastExportAt).toLocaleString() +
@@ -1027,13 +1389,16 @@
   }
 
   // ---------- 阅读统计与年度目标 ----------
-  function loadGoal() {
-    const g = loadJSON(GOAL_KEY, null);
+  function normalizeGoal(g) {
     const year = new Date().getFullYear();
     if (g && typeof g === 'object' && g.year === year && clampInt(g.target, 0, 10000) != null) {
       return { year: year, target: clampInt(g.target, 0, 10000) };
     }
     return { year: year, target: 0 }; // 无目标或跨年自动归零
+  }
+
+  function loadGoal() {
+    return normalizeGoal(loadJSON(GOAL_KEY, null));
   }
 
   function computeStats() {
@@ -1218,22 +1583,34 @@
   }
 
   // ---------- 导出 / 导入 ----------
-  function buildExportPayload() {
+  // 备份格式与 v1.1 保持一致：书籍 cover 为内嵌 dataURL，新旧备份互通
+  async function buildExportPayload() {
+    const outBooks = [];
+    for (let i = 0; i < books.length; i++) {
+      const b = books[i];
+      if (b.cover instanceof Blob) {
+        let dataUrl = null;
+        try { dataUrl = await blobToDataURL(b.cover); } catch (e) { dataUrl = null; }
+        outBooks.push(Object.assign({}, b, { cover: dataUrl }));
+      } else {
+        outBooks.push(b);
+      }
+    }
     return {
       app: 'reading-corner',
       schemaVersion: SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
-      books: books,
+      books: outBooks,
       series: series
     };
   }
 
-  function exportData() {
+  async function exportData() {
     if (books.length === 0) {
       showToast('书架还是空的，没有数据可导出');
       return;
     }
-    const payload = buildExportPayload();
+    const payload = await buildExportPayload();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1250,7 +1627,7 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     meta.lastExportAt = Date.now();
-    saveJSON(META_KEY, meta);
+    saveSetting('meta', meta);
     showToast('已导出 ' + books.length + ' 本书的数据');
   }
 
@@ -1270,8 +1647,8 @@
     ta.remove();
   }
 
-  function copyDataToClipboard() {
-    const text = JSON.stringify(buildExportPayload(), null, 2);
+  async function copyDataToClipboard() {
+    const text = JSON.stringify(await buildExportPayload(), null, 2);
     const done = () => showToast('书架 JSON 已复制到剪贴板');
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(done, () => fallbackCopyText(text, done));
@@ -1291,14 +1668,10 @@
     return aa === ab;
   }
 
-  function applyImport(incoming, importedSeries, mode) {
-    // 写入前备份当前完整数据到临时键；成功后清理，失败保留以便手动恢复
+  async function applyImport(incoming, importedSeries, mode) {
+    // 写入前备份当前完整数据（含封面）到临时键；成功后清理，失败保留以便手动恢复
     try {
-      localStorage.setItem(BACKUP_KEY, JSON.stringify({
-        schemaVersion: SCHEMA_VERSION,
-        books: books,
-        series: series
-      }));
+      localStorage.setItem(BACKUP_KEY, JSON.stringify(await buildExportPayload()));
     } catch (e) { /* 备份写不进时仍有内存快照兜底 */ }
     const snapshotBooks = books.slice();
     const snapshotSeries = series.slice();
@@ -1320,8 +1693,8 @@
       });
     }
 
-    if (!saveBooks() || !saveSeries()) {
-      books = snapshotBooks; // 写入失败（容量不足等）回滚内存；临时备份保留
+    if (!(await persistAllWithSeries())) {
+      books = snapshotBooks; // 写入失败（容量不足等）回滚内存；IndexedDB 事务原子性保证旧数据未动
       series = snapshotSeries;
       render();
       return;
@@ -1431,11 +1804,27 @@
   function closeModal() {
     animateCloseOverlay(els.bookModal);
     editingBookId = null;
+    if (modalPreviewEntry) {
+      URL.revokeObjectURL(modalPreviewEntry.src);
+      modalPreviewEntry = null;
+    }
+  }
+
+  // 弹窗内封面预览地址：Blob 用临时 objectURL（按身份缓存，换图自动重建）
+  let modalPreviewEntry = null;
+  function modalCoverSrc() {
+    if (!modalCover) return null;
+    if (typeof modalCover === 'string') return modalCover;
+    if (!modalPreviewEntry || modalPreviewEntry.blob !== modalCover) {
+      if (modalPreviewEntry) URL.revokeObjectURL(modalPreviewEntry.src);
+      modalPreviewEntry = { src: URL.createObjectURL(modalCover), blob: modalCover };
+    }
+    return modalPreviewEntry.src;
   }
 
   function updateCoverPreview() {
     if (modalCover) {
-      els.coverPreview.innerHTML = '<img src="' + modalCover + '" alt="封面预览">';
+      els.coverPreview.innerHTML = '<img src="' + escapeHtml(modalCoverSrc()) + '" alt="封面预览">';
       els.removeCoverBtn.hidden = false;
     } else {
       els.coverPreview.innerHTML =
@@ -1498,12 +1887,11 @@
           showToast('标签「' + name + '」已存在'); return;
         }
         renameTagEverywhere(oldName, name);
-        if (saveBooks()) {
-          renderModalTags();
-          renderTagSuggest();
-          render();
-          showToast('已重命名为「' + name + '」');
-        }
+        saveBooks();
+        renderModalTags();
+        renderTagSuggest();
+        render();
+        showToast('已重命名为「' + name + '」');
       }
     });
   }
@@ -1569,12 +1957,11 @@
       books.push(target);
     }
 
-    if (saveBooks()) {
-      render();
-      const wasEditing = !!editingBookId; // closeModal 会清空该标记，先取
-      closeModal();
-      showToast(wasEditing ? '已保存修改' : '已添加《' + title + '》');
-    }
+    saveBooks();
+    render();
+    const wasEditing = !!editingBookId; // closeModal 会清空该标记，先取
+    closeModal();
+    showToast(wasEditing ? '已保存修改' : '已添加《' + title + '》');
   }
 
   // ---------- 详情弹窗 ----------
@@ -1627,7 +2014,7 @@
     els.detailTitle.textContent = book.title || '未命名';
 
     const cover = book.cover
-      ? '<img src="' + book.cover + '" alt="' + escapeHtml(book.title) + ' 封面">'
+      ? '<img src="' + escapeHtml(coverSrcOf(book)) + '" alt="' + escapeHtml(book.title) + ' 封面">'
       : coverPlaceholderHtml(book, 'detail-cover-placeholder');
 
     const tagsHtml = (book.tags || []).map(tagBadgeHtml).join('');
@@ -1726,10 +2113,9 @@
       recordProgressChange(b, prevProgress, b.progress);
       changed++;
     });
-    if (saveBooks()) {
-      render();
-      showToast('已将 ' + changed + ' 本书设为' + STATUS_LABELS[status]);
-    }
+    saveBooks();
+    render();
+    showToast('已将 ' + changed + ' 本书设为' + STATUS_LABELS[status]);
   }
 
   function openBatchTagModal(mode) {
@@ -1761,10 +2147,9 @@
             changed++;
           }
         });
-        if (saveBooks()) {
-          render();
-          showToast(changed ? '已更新 ' + changed + ' 本书的标签' : '没有书籍需要更新');
-        }
+        saveBooks();
+        render();
+        showToast(changed ? '已更新 ' + changed + ' 本书的标签' : '没有书籍需要更新');
       }
     });
   }
@@ -1884,13 +2269,10 @@
           name: name, filter: currentFilter, tag: activeTag,
           series: activeSeriesId, rating: currentRating, sort: currentSort
         });
-        if (saveJSON(VIEWS_KEY, views)) {
-          activeViewName = name;
-          renderViewSelect();
-          showToast('视图「' + name + '」已保存');
-        } else {
-          showToast('保存失败：浏览器存储空间不足');
-        }
+        saveSetting('views', views);
+        activeViewName = name;
+        renderViewSelect();
+        showToast('视图「' + name + '」已保存');
       }
     });
   });
@@ -1910,7 +2292,7 @@
       onConfirm: function (v) {
         if (v !== 'delete') return;
         views = views.filter(x => x.name !== name);
-        saveJSON(VIEWS_KEY, views);
+        saveSetting('views', views);
         activeViewName = null;
         renderViewSelect();
         showToast('视图已删除');
@@ -2008,15 +2390,14 @@
       els.detailProgressType, els.detailProgressValue, els.detailProgressTotal, els.detailProgressUnit);
     applyStatusTransition(book, els.detailStatusSelect.value, book.status);
     recordProgressChange(book, prevProgress, book.progress);
-    if (saveBooks()) {
-      // 状态联动可能改写了进度（如改为已读自动拉满），回填编辑器显示
-      els.detailProgressValue.value = book.progress ? book.progress.value : '';
-      els.detailProgressTotal.value = book.progress && book.progress.total != null ? book.progress.total : '';
-      updateDetailProgressUI();
-      renderHistoryList(book);
-      render();
-      showToast('已保存');
-    }
+    saveBooks();
+    // 状态联动可能改写了进度（如改为已读自动拉满），回填编辑器显示
+    els.detailProgressValue.value = book.progress ? book.progress.value : '';
+    els.detailProgressTotal.value = book.progress && book.progress.total != null ? book.progress.total : '';
+    updateDetailProgressUI();
+    renderHistoryList(book);
+    render();
+    showToast('已保存');
   });
   els.detailStatusSelect.addEventListener('change', updateDetailProgressUI);
   [els.detailProgressType, els.detailProgressValue, els.detailProgressTotal].forEach(el => {
@@ -2034,12 +2415,9 @@
   els.goalSaveBtn.addEventListener('click', () => {
     const target = clampInt(els.goalInput.value, 0, 10000) || 0;
     goal = { year: new Date().getFullYear(), target: target };
-    if (saveJSON(GOAL_KEY, goal)) {
-      renderStats();
-      showToast(target > 0 ? '已设定今年目标 ' + target + ' 本' : '已清除年度目标');
-    } else {
-      showToast('保存失败：浏览器存储空间不足');
-    }
+    saveSetting('goal', goal);
+    renderStats();
+    showToast(target > 0 ? '已设定今年目标 ' + target + ' 本' : '已清除年度目标');
   });
 
   // 系列详情弹窗
@@ -2052,11 +2430,10 @@
     if (!name) { showToast('系列名称不能为空'); return; }
     s.name = name;
     s.desc = els.seriesDescInput.value.trim().slice(0, 100);
-    if (saveSeries()) {
-      els.seriesModalTitle.textContent = '系列 · ' + s.name;
-      render();
-      showToast('系列已更新');
-    }
+    saveSeries();
+    els.seriesModalTitle.textContent = '系列 · ' + s.name;
+    render();
+    showToast('系列已更新');
   });
   els.seriesDeleteBtn.addEventListener('click', () => {
     const s = getSeries(activeSeriesId);
@@ -2259,7 +2636,8 @@
       wallpaper.data = await compressImage(file, WALLPAPER_MAX_DIM, WALLPAPER_QUALITY);
       if (wallpaper.dim === 0) wallpaper.dim = 35; // 首次设壁纸默认加轻遮罩，保证内容可读
       applyWallpaper();
-      if (saveWallpaper()) showToast('壁纸已更新');
+      saveWallpaper();
+      showToast('壁纸已更新');
     } catch (err) {
       showToast('图片读取失败，请换一张试试');
     }
@@ -2267,7 +2645,8 @@
   els.resetWallpaperBtn.addEventListener('click', () => {
     wallpaper = { data: null, blur: 0, dim: 0 };
     applyWallpaper();
-    if (saveWallpaper()) showToast('已恢复默认背景');
+    saveWallpaper();
+    showToast('已恢复默认背景');
   });
   els.blurRange.addEventListener('input', () => {
     wallpaper.blur = Number(els.blurRange.value);
@@ -2339,8 +2718,13 @@
   }
 
   // ---------- 初始化 ----------
-  initTheme();
-  applyWallpaper();
-  renderViewSelect();
-  render();
+  async function boot() {
+    await initStorage();       // 决定存储后端、按需迁移、加载全部数据
+    storageReady = true;       // 此后事件处理器产生的写入才会落库
+    applyTheme(themePref);
+    applyWallpaper();
+    renderViewSelect();
+    render();
+  }
+  boot();
 })();
