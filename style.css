@@ -1655,28 +1655,46 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   font-family: Georgia, serif;
 }
 .shelf-nav:hover { border-color: var(--gold); color: var(--gold); }
+/* 书的开合和悬停抬起都由这两个量驱动，转动和淡出才不会各走各的。 */
+@property --turn {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --lift {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 .shelf-stage.is-dragging,
 .shelf-stage.is-dragging .spine-book { cursor: grabbing; }
-.shelf-stage.is-dragging .book-pivot { transition-duration: 0.4s; }
+/* 拖动换书走同一套转动，只是略快，避免连着滑过好几本时拖泥带水。 */
+.shelf-stage.is-dragging .spine-book { transition-duration: 0.42s, 0.42s; }
 
 .spine-book {
+  --turn: 0;
+  --lift: 0px;
   appearance: none;
   -webkit-appearance: none;
   border: 0;
   padding: 0;
   margin: 0;
-  width: 46px;
-  height: var(--book-h, 300px);
+  /* 槽宽跟着转动走：书脊朝前时只占书厚，封面转过来才让出封面宽。封面本身不缩放。 */
+  width: calc(46px + 130px * var(--turn));
+  height: calc(var(--book-h, 300px) * (1 - var(--turn)) + 252px * var(--turn));
+  margin-left: calc(18px * var(--turn));
+  margin-right: calc(18px * var(--turn));
   flex: none;
   background: transparent;
   color: #f6efe4;
   cursor: pointer;
   position: relative;
-  perspective: 900px;
+  perspective: 1100px;
   overflow: visible;
-  transition: width 0.55s cubic-bezier(.2, .7, .2, 1), height 0.55s cubic-bezier(.2, .7, .2, 1), margin 0.55s;
+  transition: --turn 0.7s cubic-bezier(0.32, 0.04, 0.18, 1), --lift 0.42s cubic-bezier(0.33, 0, 0.2, 1);
 }
-/* 书绕左侧书脊转动：平时书脊朝向读者，选中后封面转过来。悬停只上移，不改朝向。 */
+/* 绕左侧书脊轴转动。--turn 0 是书脊朝向读者，1 是封面朝向读者。悬停只改 --lift。 */
 .book-pivot,
 .book-pivot * { pointer-events: none; }
 .book-pivot {
@@ -1686,46 +1704,41 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   height: 100%;
   transform-style: preserve-3d;
   transform-origin: left center;
-  transform: rotateY(-87deg);
-  transition: transform 0.55s cubic-bezier(.2, .65, .2, 1);
+  transform: translateY(var(--lift)) rotateY(calc((var(--turn) - 1) * 90deg));
 }
-.spine-book:hover .book-pivot {
-  transform: translateY(-18px) rotateY(-87deg);
-}
+.spine-book:hover { --lift: -18px; }
 .spine-book.is-selected {
-  width: 176px;
-  height: 252px;
-  margin: 0 18px;
+  --turn: 1;
+  --lift: -8px;
   z-index: 2;
 }
-.spine-book.is-selected .book-pivot {
-  transform: translateY(-8px) rotateY(0deg);
-}
-.spine-book.is-selected:hover .book-pivot {
-  transform: translateY(-26px) rotateY(0deg);
-}
-.shelf-stage.is-dragging .spine-book:hover .book-pivot {
-  transform: rotateY(-87deg);
-}
-.shelf-stage.is-dragging .spine-book.is-selected .book-pivot,
-.shelf-stage.is-dragging .spine-book.is-selected:hover .book-pivot {
-  transform: translateY(-8px) rotateY(0deg);
-}
+.spine-book.is-selected:hover { --lift: -26px; }
+.shelf-stage.is-dragging .spine-book:hover { --lift: 0px; }
+.shelf-stage.is-dragging .spine-book.is-selected,
+.shelf-stage.is-dragging .spine-book.is-selected:hover { --lift: -8px; }
 .spine-front {
   position: absolute;
-  inset: 0;
+  left: 0;
+  right: auto;
+  top: 0;
+  bottom: 0;
+  width: 176px;
+  min-width: 176px;
+  max-width: 176px;
   display: flex;
+  transform: translateZ(0.4px);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  box-shadow: none;
-  /* 书脊朝前时封面仍在侧面，会漏出浅色竖条，底边也会掉出一截短线。
-     停稳后再藏起封面；翻成封面的那一下立刻显示，转回去时等转完再藏。 */
+  /* 封面跟书一样高、封面宽固定，只做透视转动，字不再被槽宽挤扁。
+     快要侧过去时直接收起，避免半透明叠在书脊上露出残字和浅色边。
+     停稳后再用 visibility 拆掉图层，防止透明面还留一条像素边。 */
+  opacity: clamp(0, calc((var(--turn) - 0.38) * 1000), 1);
   visibility: hidden;
-  transition: visibility 0s linear 0.55s;
+  box-shadow: 0 16px 28px rgba(0, 0, 0, 0.28);
+  transition: visibility 0s linear 0.48s;
 }
 .spine-book.is-selected .spine-front {
   visibility: visible;
-  box-shadow: 0 16px 28px rgba(0, 0, 0, 0.28);
   transition: visibility 0s linear 0s;
 }
 .spine-copy {
