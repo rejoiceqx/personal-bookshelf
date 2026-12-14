@@ -64,15 +64,105 @@
   const SORT_KEYS = ['default', 'purchase-desc', 'purchase-asc', 'finish-desc', 'finish-asc', 'rating-desc', 'rating-asc'];
   const MODAL_CLOSE_MS = 170;
 
-  // 无封面时占位封面的暗色渐变色板，按书名取值
-  const PLACEHOLDER_GRADIENTS = [
-    ['#3b2f63', '#1f1836'], // 暗夜紫
-    ['#5c2430', '#2e1119'], // 酒红
-    ['#233a5e', '#101b30'], // 靛蓝
-    ['#1f4034', '#0e211a'], // 墨绿
-    ['#5e4a1f', '#2b2110'], // 古铜
-    ['#4a2a5e', '#241130']  // 暗紫
+  // ============================================================
+  // 书脊书架的默认可替换配置（第一版）
+  // 封面色、示例文字集中在这里；字体与卷轴/木架配色在 style.css
+  // 的「书脊书架」变量里。以后换封面、换文案、换配色，优先改这两处。
+  // ============================================================
+  const SHELF_LOOK = {
+    // 纯色占位封面。spine 书脊，face 正面底色，ink 正面书名。
+    covers: [
+      { spine: '#7c2f32', face: '#f4e7d4', ink: '#3a221c' },
+      { spine: '#1e4d62', face: '#e7eef1', ink: '#122430' },
+      { spine: '#3d5c3a', face: '#e7f0e4', ink: '#1a2b18' },
+      { spine: '#6b4a22', face: '#f3ead6', ink: '#2c1e10' },
+      { spine: '#3e3560', face: '#ece8f4', ink: '#221c36' },
+      { spine: '#5c3a3a', face: '#f6ece6', ink: '#2a1818' }
+    ],
+    // 只在书架为空时自动放入，或由「加载示例」补上缺失的几本。
+    // 字段全部落在现有书籍结构里，不新增、不覆盖用户已有的书。
+    samples: [
+      {
+        id: 'sample-hongloumeng',
+        title: '红楼梦',
+        author: '曹雪芹',
+        publisher: '人民文学出版社',
+        purchaseDate: '2024-03-12',
+        status: 'reading',
+        rating: 5,
+        notes: '大观园里四家的兴衰。',
+        tags: ['古典小说', '四大名著'],
+        progress: { type: 'percent', value: 36, total: null, unit: '页' },
+        startDate: '2026-01-08'
+      },
+      {
+        id: 'sample-sanguoyanyi',
+        title: '三国演义',
+        author: '罗贯中',
+        publisher: '人民文学出版社',
+        purchaseDate: '2023-11-02',
+        status: 'unread',
+        rating: 0,
+        notes: '汉末群雄，直到三分归晋。',
+        tags: ['古典小说', '四大名著'],
+        progress: null
+      },
+      {
+        id: 'sample-shuihuzhuan',
+        title: '水浒传',
+        author: '施耐庵',
+        publisher: '人民文学出版社',
+        purchaseDate: '2022-06-18',
+        status: 'read',
+        rating: 4,
+        notes: '梁山聚义，而后风流云散。',
+        tags: ['古典小说', '四大名著'],
+        progress: { type: 'percent', value: 100, total: null, unit: '页' },
+        startDate: '2025-04-01',
+        finishDate: '2025-09-20'
+      },
+      {
+        id: 'sample-xiyouji',
+        title: '西游记',
+        author: '吴承恩',
+        publisher: '人民文学出版社',
+        purchaseDate: '2021-08-09',
+        status: 'reading',
+        rating: 0,
+        notes: '师徒西行取经的神魔故事。',
+        tags: ['古典小说', '四大名著'],
+        progress: { type: 'page', value: 40, total: 100, unit: '页' },
+        startDate: '2026-11-02'
+      }
+    ]
+  };
+
+  // 复姓先查表，多音字姓按常见姓氏读音。其余汉字交给浏览器的拼音排序。
+  const COMPOUND_SURNAMES = {
+    '欧阳': 'O', '太史': 'T', '端木': 'D', '上官': 'S', '司马': 'S', '东方': 'D',
+    '独孤': 'D', '南宫': 'N', '万俟': 'M', '闻人': 'W', '夏侯': 'X', '诸葛': 'Z',
+    '尉迟': 'Y', '公羊': 'G', '皇甫': 'H', '宗政': 'Z', '濮阳': 'P', '公冶': 'G',
+    '申屠': 'S', '公孙': 'G', '慕容': 'M', '仲孙': 'Z', '钟离': 'Z', '长孙': 'Z',
+    '宇文': 'Y', '司徒': 'S', '鲜于': 'X', '司空': 'S', '闾丘': 'L', '子车': 'Z',
+    '亓官': 'Q', '司寇': 'S', '巫马': 'W', '公西': 'G', '颛孙': 'Z', '壤驷': 'R',
+    '公良': 'G', '漆雕': 'Q', '乐正': 'Y', '宰父': 'Z', '谷梁': 'G', '拓跋': 'T',
+    '夹谷': 'J', '轩辕': 'X', '令狐': 'L', '段干': 'D', '百里': 'B', '呼延': 'H',
+    '东郭': 'D', '南门': 'N', '羊舌': 'Y', '微生': 'W', '左丘': 'Z', '西门': 'X',
+    '第五': 'D', '南荣': 'N', '东里': 'D', '东宫': 'D', '仲长': 'Z', '子书': 'Z',
+    '即墨': 'J', '达奚': 'D', '褚师': 'C'
+  };
+  const SURNAME_INITIAL = {
+    '曾': 'Z', '单': 'S', '仇': 'Q', '解': 'X', '乐': 'Y', '区': 'O',
+    '查': 'Z', '翟': 'Z', '覃': 'Q', '繁': 'P', '折': 'S', '朴': 'P', '盖': 'G'
+  };
+  // 拼音分区锚点，必须按 A–Z 排列（中文无 I / U / V 声母）
+  const PINYIN_ANCHORS = [
+    ['A', '阿'], ['B', '八'], ['C', '嚓'], ['D', '咑'], ['E', '妸'], ['F', '发'],
+    ['G', '旮'], ['H', '哈'], ['J', '讥'], ['K', '咔'], ['L', '垃'], ['M', '妈'],
+    ['N', '拿'], ['O', '噢'], ['P', '啪'], ['Q', '七'], ['R', '呥'], ['S', '仨'],
+    ['T', '他'], ['W', '哇'], ['X', '夕'], ['Y', '丫'], ['Z', '匝']
   ];
+  const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
   // ---------- DOM ----------
   const els = {
@@ -142,6 +232,11 @@
     seriesSaveBtn: document.getElementById('seriesSaveBtn'),
     seriesDeleteBtn: document.getElementById('seriesDeleteBtn'),
     resultCount: document.getElementById('resultCount'),
+    letterBar: document.getElementById('letterBar'),
+    layoutShelfBtn: document.getElementById('layoutShelfBtn'),
+    layoutGalleryBtn: document.getElementById('layoutGalleryBtn'),
+    loadSamplesBtn: document.getElementById('loadSamplesBtn'),
+    shelfStage: document.getElementById('shelfStage'),
     grid: document.getElementById('grid'),
     emptyState: document.getElementById('emptyState'),
 
@@ -179,6 +274,7 @@
     detailNextBtn: document.getElementById('detailNextBtn'),
     detailCloseBtn: document.getElementById('detailCloseBtn'),
     detailBody: document.getElementById('detailBody'),
+    detailExtra: document.getElementById('detailExtra'),
     detailStatusSelect: document.getElementById('detailStatusSelect'),
     detailProgressType: document.getElementById('detailProgressType'),
     detailProgressValue: document.getElementById('detailProgressValue'),
@@ -221,6 +317,10 @@
   let activeViewName = null;   // 当前应用的自定义视图名
   let searchQuery = '';
   let searchTokens = [];       // 搜索分词（空格分隔，全部匹配）
+  let activeInitial = null;    // 作者拼音首字母；null 表示不限
+  let layoutMode = 'shelf';    // 'shelf' 书脊书架 | 'gallery' 画廊
+  let shelfFocusId = null;     // 书架上转到正面的那一本
+  let shelfAnimToken = 0;
 
   let editingBookId = null;    // 正在编辑的书 id；null 表示新增
   let modalCover = null;       // 弹窗中当前的封面 dataURL
@@ -596,10 +696,56 @@
     return (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) ? v : null;
   }
 
-  function pickGradient(title) {
+  // 按书名取一色。书架书脊、正面占位、画廊无封面卡片共用这一套。
+  function coverTone(title) {
+    const t = title || '';
     let sum = 0;
-    for (let i = 0; i < title.length; i++) sum += title.charCodeAt(i);
-    return PLACEHOLDER_GRADIENTS[sum % PLACEHOLDER_GRADIENTS.length];
+    for (let i = 0; i < t.length; i++) sum += t.charCodeAt(i);
+    return SHELF_LOOK.covers[sum % SHELF_LOOK.covers.length];
+  }
+
+  let pinyinCollator = null;
+  function getPinyinCollator() {
+    if (!pinyinCollator) {
+      try { pinyinCollator = new Intl.Collator('zh-CN-u-co-pinyin'); }
+      catch (e) { pinyinCollator = new Intl.Collator('zh'); }
+    }
+    return pinyinCollator;
+  }
+
+  // 作者名 → A–Z。曹雪芹是 C，吴承恩是 W。空作者或非字母开头归到「#」，只在「全部」里出现。
+  function authorInitial(author) {
+    let s = String(author || '').trim();
+    s = s.replace(/^[（(【\[〔].*?[）)】\]〕]\s*/, '');
+    if (!s) return '#';
+    const first = s.split(/[\/／|｜,，、&＆;；]+/)[0].trim();
+    if (!first) return '#';
+    const compound = COMPOUND_SURNAMES[first.slice(0, 2)];
+    if (compound) return compound;
+    const ch = first.charAt(0);
+    if (/[A-Za-z]/.test(ch)) return ch.toUpperCase();
+    if (SURNAME_INITIAL[ch]) return SURNAME_INITIAL[ch];
+    if (!/[\u3400-\u9fff]/.test(ch)) return '#';
+    const collator = getPinyinCollator();
+    let letter = '#';
+    for (let i = 0; i < PINYIN_ANCHORS.length; i++) {
+      if (collator.compare(ch, PINYIN_ANCHORS[i][1]) >= 0) letter = PINYIN_ANCHORS[i][0];
+    }
+    return letter;
+  }
+
+  function formatAddedDate(book) {
+    return timeToDateStr(book && book.createdAt) || '未知';
+  }
+
+  function progressLabel(book) {
+    const p = book && book.progress;
+    if (!p) return '未记录';
+    if (p.type === 'percent') return (p.value || 0) + '%';
+    if (p.type === 'page') {
+      return (p.value || 0) + (p.total ? ' / ' + p.total : '') + ' 页';
+    }
+    return (p.value || 0) + (p.total ? ' / ' + p.total : '') + (p.unit || '');
   }
 
   // 将图片文件压缩为 dataURL，控制 localStorage 占用
@@ -904,7 +1050,8 @@
         tag: (typeof x.tag === 'string' && x.tag) ? x.tag : null,
         series: (typeof x.series === 'string' && x.series) ? x.series : null,
         rating: (typeof x.rating === 'string' || typeof x.rating === 'number') ? String(x.rating) : '',
-        sort: SORT_KEYS.indexOf(x.sort) >= 0 ? x.sort : 'default'
+        sort: SORT_KEYS.indexOf(x.sort) >= 0 ? x.sort : 'default',
+        initial: (typeof x.initial === 'string' && /^[A-Z]$/.test(x.initial)) ? x.initial : null
       }));
   }
 
@@ -932,6 +1079,7 @@
     if (currentRating === 'none') parts.push('未评分');
     else if (currentRating) parts.push(currentRating + '星+');
     if (activeTag) parts.push('#' + activeTag);
+    if (activeInitial) parts.push('作者 ' + activeInitial);
     if (currentSort !== 'default') {
       const opt = els.sortSelect.querySelector('option[value="' + currentSort + '"]');
       if (opt) parts.push(opt.textContent);
@@ -945,6 +1093,7 @@
     activeSeriesId = view.series && getSeries(view.series) ? view.series : null;
     currentRating = view.rating || '';
     currentSort = SORT_KEYS.indexOf(view.sort) >= 0 ? view.sort : 'default';
+    activeInitial = view.initial || null;
     els.ratingSelect.value = currentRating;
     els.sortSelect.value = currentSort;
     els.filterPills.querySelectorAll('.pill').forEach(p => {
@@ -1010,6 +1159,7 @@
         if (currentRating) return (b.rating || 0) >= Number(currentRating);
         return true;
       })
+      .filter(b => !activeInitial || authorInitial(b.author) === activeInitial)
       .filter(b => {
         if (!searchTokens.length) return true;
         // 多字段：标题、作者、标签、备注（想法存于备注）
@@ -1065,8 +1215,8 @@
   function coverPlaceholderHtml(book, cls) {
     const title = book.title || '未命名';
     const firstChar = title.trim().charAt(0) || '书';
-    const g = pickGradient(title);
-    return '<div class="' + cls + '" style="background:linear-gradient(135deg,' + g[0] + ',' + g[1] + ')">' +
+    const tone = coverTone(title);
+    return '<div class="' + cls + '" style="background:' + tone.spine + '">' +
            '<span>' + escapeHtml(firstChar) + '</span></div>';
   }
 
@@ -1212,6 +1362,157 @@
     imgs.forEach(img => coverObserver.observe(img));
   }
 
+  function renderLetterBar() {
+    const prev = activeInitial;
+    activeInitial = null;
+    const pool = getFilteredBooks();
+    activeInitial = prev;
+    const counts = {};
+    pool.forEach(b => {
+      const letter = authorInitial(b.author);
+      counts[letter] = (counts[letter] || 0) + 1;
+    });
+    const allBtn = '<button class="letter-btn' + (activeInitial ? '' : ' active') +
+      '" type="button" data-initial="" role="tab" aria-selected="' + (!activeInitial) + '">全部</button>';
+    const letters = LETTERS.map(letter => {
+      const n = counts[letter] || 0;
+      return '<button class="letter-btn' + (activeInitial === letter ? ' active' : '') +
+        (n ? ' has-books' : ' is-empty') + '" type="button" data-initial="' + letter +
+        '" role="tab" aria-selected="' + (activeInitial === letter) + '" title="' +
+        (n ? (n + ' 本') : '没有这个字母的书') + '">' + letter + '</button>';
+    }).join('');
+    els.letterBar.innerHTML = allBtn + letters;
+  }
+
+  function syncLayoutButtons() {
+    const shelf = layoutMode === 'shelf';
+    els.layoutShelfBtn.classList.toggle('active', shelf);
+    els.layoutGalleryBtn.classList.toggle('active', !shelf);
+    els.layoutShelfBtn.setAttribute('aria-pressed', String(shelf));
+    els.layoutGalleryBtn.setAttribute('aria-pressed', String(!shelf));
+    document.body.classList.toggle('layout-shelf', shelf);
+    document.body.classList.toggle('layout-gallery', !shelf);
+  }
+
+  function spineHeight(title) {
+    const t = title || '';
+    let sum = 0;
+    for (let i = 0; i < t.length; i++) sum += t.charCodeAt(i);
+    return 320 + (sum % 40);
+  }
+
+  function shelfFrontHtml(book) {
+    const title = book.title || '未命名';
+    const tone = coverTone(title);
+    if (book.cover) {
+      return '<span class="spine-front" style="background:' + tone.face + '">' +
+        '<img class="spine-front-img" alt="' + escapeHtml(title) + ' 封面" src="' + escapeHtml(coverSrcOf(book)) + '">' +
+        '</span>';
+    }
+    return '<span class="spine-front spine-front-plain" style="background:' + tone.face + ';color:' + tone.ink + '">' +
+      '<span class="spine-front-title">' + escapeHtml(title) + '</span>' +
+      '<span class="spine-front-author">' + escapeHtml(book.author || '佚名') + '</span>' +
+      '</span>';
+  }
+
+  function shelfBookHtml(book) {
+    const title = book.title || '未命名';
+    const tone = coverTone(title);
+    const picked = batchMode && selectedIds.has(book.id);
+    return '<button class="spine-book' + (picked ? ' is-picked' : '') + '" type="button" data-id="' +
+      book.id + '" style="--spine:' + tone.spine + ';--book-h:' + spineHeight(title) + 'px">' +
+      '<span class="spine-skin">' +
+        '<span class="spine-copy">' +
+          '<span class="spine-title">' + escapeHtml(title) + '</span>' +
+          '<span class="spine-author">' + escapeHtml(book.author || '佚名') + '</span>' +
+        '</span>' +
+        shelfFrontHtml(book) +
+        (book.status === 'read' ? '<span class="spine-read" title="已读完">读</span>' : '') +
+        (batchMode ? '<span class="spine-pick">✓</span>' : '') +
+      '</span>' +
+      '</button>';
+  }
+
+  function shelfCaptionHtml(book) {
+    if (!book) return '';
+    const bits = [
+      escapeHtml(book.author || '佚名'),
+      escapeHtml(STATUS_LABELS[book.status] || ''),
+      escapeHtml(progressLabel(book))
+    ];
+    return '<h2 class="shelf-caption-title">' + escapeHtml(book.title || '未命名') + '</h2>' +
+      '<p class="shelf-caption-meta">' + bits.filter(Boolean).join(' · ') + '</p>' +
+      '<div class="shelf-caption-actions">' +
+        '<button class="btn btn-primary" type="button" data-shelf-action="open">打开</button>' +
+        '<button class="btn btn-ghost" type="button" data-shelf-action="edit">编辑</button>' +
+        '<button class="btn btn-ghost" type="button" data-shelf-action="delete">删除</button>' +
+      '</div>';
+  }
+
+  function shelfSig(list) {
+    return list.map(b => [
+      b.id, b.title, b.author, b.status,
+      b.cover ? (typeof b.cover === 'string' ? b.cover.length : (b.cover.size || 1)) : 0,
+      batchMode ? 1 : 0,
+      (b.tags || []).join(',')
+    ].join('\u001f')).join('\u001e');
+  }
+
+  function ensureShelfFocus(list) {
+    if (!list.length) { shelfFocusId = null; return; }
+    if (!list.some(b => b.id === shelfFocusId)) {
+      shelfFocusId = list[Math.floor((list.length - 1) / 2)].id;
+    }
+  }
+
+  function updateShelfSelection() {
+    const nodes = els.shelfStage.querySelectorAll('.spine-book');
+    nodes.forEach(el => {
+      const on = el.dataset.id === shelfFocusId;
+      el.classList.toggle('is-selected', on);
+      el.setAttribute('aria-current', on ? 'true' : 'false');
+    });
+    const cap = els.shelfStage.querySelector('.shelf-caption');
+    const book = books.find(b => b.id === shelfFocusId);
+    if (cap) cap.innerHTML = shelfCaptionHtml(book);
+    const sel = els.shelfStage.querySelector('.spine-book.is-selected');
+    const row = sel && sel.parentElement;
+    if (sel && row && row.scrollTo) {
+      const left = sel.offsetLeft - (row.clientWidth - sel.offsetWidth) / 2;
+      row.scrollTo({ left: Math.max(0, left) });
+    }
+  }
+
+  function renderShelf(list) {
+    ensureShelfFocus(list);
+    const sig = shelfSig(list);
+    if (els.shelfStage.dataset.sig === sig && els.shelfStage.querySelector('.spine-book')) {
+      updateShelfSelection();
+      return;
+    }
+    els.shelfStage.dataset.sig = sig;
+    const token = ++shelfAnimToken;
+    const book = books.find(b => b.id === shelfFocusId);
+    els.shelfStage.innerHTML =
+      '<div class="shelf-scene">' +
+        '<button class="shelf-nav shelf-nav-prev" type="button" data-shelf-action="prev" aria-label="上一本">‹</button>' +
+        '<div class="shelf-row">' + list.map(shelfBookHtml).join('') + '</div>' +
+        '<button class="shelf-nav shelf-nav-next" type="button" data-shelf-action="next" aria-label="下一本">›</button>' +
+      '</div>' +
+      '<div class="shelf-plank" aria-hidden="true"></div>' +
+      '<div class="shelf-caption">' + shelfCaptionHtml(book) + '</div>' +
+      '<p class="shelf-hint">点书脊把封面转过来，再点一次展开。方向键换书，Enter 打开。</p>';
+    const motion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (motion) {
+      updateShelfSelection();
+      return;
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (token !== shelfAnimToken) return;
+      updateShelfSelection();
+    }));
+  }
+
   function render() {
     pruneCoverUrls(); // 已删除书籍的封面 objectURL 及时回收
     // 活动标签可能已随书籍删除/修改而消失
@@ -1222,21 +1523,42 @@
     }
 
     const list = getFilteredBooks();
-    els.resultCount.textContent = '共 ' + list.length + ' 本';
-    els.grid.innerHTML = list.map(createCardHtml).join('');
-    setupLazyCovers();
+    els.resultCount.textContent = '共 ' + list.length + ' 本' +
+      (activeInitial ? ' · 作者 ' + activeInitial : '');
+    renderLetterBar();
+    syncLayoutButtons();
     renderTagFilters(allTags);
     renderSeriesSelect();
     if (batchMode) updateBatchBar();
 
-    const isEmptyView = currentFilter === 'all' && !searchQuery.trim() && !activeTag && !activeSeriesId;
+    if (layoutMode === 'gallery') {
+      els.shelfStage.hidden = true;
+      els.grid.hidden = list.length === 0;
+      els.grid.innerHTML = list.map(createCardHtml).join('');
+      setupLazyCovers();
+    } else {
+      els.grid.hidden = true;
+      els.grid.innerHTML = '';
+      els.shelfStage.hidden = list.length === 0;
+      if (list.length) renderShelf(list);
+      else {
+        els.shelfStage.innerHTML = '';
+        els.shelfStage.dataset.sig = '';
+      }
+    }
+
+    const isEmptyView = currentFilter === 'all' && !searchQuery.trim() && !activeTag &&
+      !activeSeriesId && !activeInitial && !currentRating;
     if (list.length === 0) {
       if (isEmptyView && books.length === 0) {
         els.emptyState.innerHTML =
           '<span class="empty-icon">📖</span>' +
           '<p class="empty-title">书架还是空的</p>' +
-          '<p class="empty-desc">把你的第一本书放上来吧</p>' +
-          '<button class="btn btn-primary" type="button" id="emptyAddBtn">＋ 添加第一本书</button>';
+          '<p class="empty-desc">添加一本自己的书，或先放上四大名著看看效果</p>' +
+          '<div class="empty-actions">' +
+            '<button class="btn btn-primary" type="button" id="emptyAddBtn">＋ 添加第一本书</button>' +
+            '<button class="btn btn-ghost" type="button" id="emptySampleBtn">加载示例</button>' +
+          '</div>';
       } else {
         els.emptyState.innerHTML =
           '<span class="empty-icon">🔍</span>' +
@@ -1247,6 +1569,67 @@
     } else {
       els.emptyState.hidden = true;
       els.emptyState.innerHTML = '';
+    }
+  }
+
+  // 示例书：按固定 id 补缺，不删除、不改写用户已有的书。
+  function loadSampleBooks(opts) {
+    opts = opts || {};
+    const missing = SHELF_LOOK.samples.filter(s => !books.some(b => b.id === s.id));
+    if (!missing.length) {
+      if (!opts.silent) showToast('示例书已经在书架上');
+      return 0;
+    }
+    let seriesId = null;
+    const existing = series.find(s => s.id === 'sample-series-classics' || s.name === '四大名著');
+    if (existing) seriesId = existing.id;
+    else {
+      seriesId = 'sample-series-classics';
+      series.push({
+        id: seriesId,
+        name: '四大名著',
+        desc: '示例系列，可以改名或删除',
+        createdAt: Date.now()
+      });
+      saveSeries();
+    }
+    const now = Date.now();
+    SHELF_LOOK.samples.forEach((s, i) => {
+      if (books.some(b => b.id === s.id)) return;
+      books.push(normalizeBook({
+        id: s.id,
+        title: s.title,
+        author: s.author,
+        publisher: s.publisher,
+        purchaseDate: s.purchaseDate || null,
+        type: 'physical',
+        status: s.status,
+        rating: s.rating || 0,
+        notes: s.notes,
+        cover: null,
+        tags: (s.tags || []).slice(),
+        progress: s.progress,
+        history: [],
+        startDate: s.startDate || null,
+        finishDate: s.finishDate || null,
+        seriesId: seriesId,
+        order: now + (SHELF_LOOK.samples.length - i) * 1000,
+        createdAt: now - i * 1000
+      }));
+    });
+    saveBooks();
+    if (!opts.silent) showToast('已放入示例书，原来的书都还在');
+    return missing.length;
+  }
+
+  // 只在书架完全是空的、且还没放过示例时写入。删光之后不会自动再塞回来。
+  function maybeSeedEmptyShelf() {
+    if (books.length > 0 || meta.spineSamplesLoaded) return;
+    const n = loadSampleBooks({ silent: true });
+    if (n > 0) {
+      meta.spineSamplesLoaded = true;
+      saveSetting('meta', meta);
+      showToast('书架是空的，已放上四大名著示例');
     }
   }
 
@@ -2013,44 +2396,50 @@
     detailBookId = id;
     els.detailTitle.textContent = book.title || '未命名';
 
+    const tone = coverTone(book.title || '');
     const cover = book.cover
       ? '<img src="' + escapeHtml(coverSrcOf(book)) + '" alt="' + escapeHtml(book.title) + ' 封面">'
-      : coverPlaceholderHtml(book, 'detail-cover-placeholder');
+      : '<div class="scroll-cover-plain" style="background:' + tone.face + ';color:' + tone.ink + '">' +
+          '<span>' + escapeHtml(book.title || '未命名') + '</span>' +
+          '<small>' + escapeHtml(book.author || '佚名') + '</small></div>';
 
-    const tagsHtml = (book.tags || []).map(tagBadgeHtml).join('');
     const s = book.seriesId ? getSeries(book.seriesId) : null;
-    const seriesHtml = s ? '<span class="badge badge-tag">📚 ' + escapeHtml(s.name) + '</span>' : '';
-    const subBits = [];
-    if (book.author) subBits.push(escapeHtml(book.author));
-    if (book.publisher) subBits.push(escapeHtml(book.publisher));
-
-    const dateBits = [];
-    if (book.purchaseDate) dateBits.push('购于 ' + escapeHtml(book.purchaseDate));
-    if (book.finishDate) dateBits.push('读完于 ' + escapeHtml(book.finishDate));
-    else if (book.startDate && book.status === 'reading') dateBits.push('始于 ' + escapeHtml(book.startDate));
+    const tagsText = (book.tags || []).length ? (book.tags || []).join(' · ') : '无';
+    const notesText = String(book.notes || '').trim() || '暂无简介';
+    function scrollCol(label, text) {
+      return '<section class="scroll-col"><h3>' + escapeHtml(label) + '</h3>' +
+        '<p>' + escapeHtml(text) + '</p></section>';
+    }
+    const extraBits = [];
+    if (book.purchaseDate) extraBits.push('购于 ' + book.purchaseDate);
+    if (book.startDate) extraBits.push('开读 ' + book.startDate);
+    if (book.finishDate) extraBits.push('读完 ' + book.finishDate);
+    if ((book.rating || 0) >= 1) extraBits.push(book.rating + ' 星');
 
     els.detailBody.innerHTML =
-      '<div class="detail-top">' +
-        '<div class="detail-cover">' + cover + '</div>' +
-        '<div class="detail-info">' +
-          '<div class="detail-badges">' +
-            '<span class="badge badge-type-' + book.type + '">' + TYPE_LABELS[book.type] + '</span>' +
-            '<span class="badge badge-status-' + book.status + '">' + STATUS_LABELS[book.status] + '</span>' +
-            seriesHtml + tagsHtml +
-          '</div>' +
-          '<p class="detail-author">' + (subBits.join(' · ') || '佚名') + '</p>' +
-          '<div class="detail-rating-line">' + renderStarsHtml(book.rating) +
-            (dateBits.length ? '<span class="detail-date"> · ' + dateBits.join(' · ') + '</span>' : '') +
-          '</div>' +
-        '</div>' +
-      '</div>';
+      '<div class="scroll-columns">' +
+        scrollCol('作者', book.author || '佚名') +
+        scrollCol('简介', notesText) +
+        scrollCol('标签', tagsText) +
+        scrollCol('出版', book.publisher || '未填写') +
+        scrollCol('放入日期', formatAddedDate(book)) +
+        scrollCol('阅读状态', STATUS_LABELS[book.status] || '未读') +
+        scrollCol('进度', progressLabel(book)) +
+      '</div>' +
+      '<div class="scroll-cover">' + cover + '</div>';
+
+    const extraLine = [TYPE_LABELS[book.type] || ''];
+    if (s) extraLine.push('系列 ' + s.name);
+    extraLine.push.apply(extraLine, extraBits);
+    els.detailExtra.textContent = extraLine.filter(Boolean).join('  ·  ');
+    els.detailExtra.hidden = !els.detailExtra.textContent;
 
     // 封面加载失败时降级为占位封面
-    const dimg = els.detailBody.querySelector('.detail-cover img');
+    const dimg = els.detailBody.querySelector('.scroll-cover img');
     if (dimg) {
       dimg.addEventListener('error', () => {
-        els.detailBody.querySelector('.detail-cover').innerHTML =
-          coverPlaceholderHtml(book, 'detail-cover-placeholder');
+        const box = els.detailBody.querySelector('.scroll-cover');
+        if (box) box.innerHTML = coverPlaceholderHtml(book, 'detail-cover-placeholder');
       }, { once: true });
     }
 
@@ -2065,6 +2454,9 @@
     els.detailNotesInput.value = book.notes || '';
     setMarkdownMode('edit');
     updateDetailNav();
+    els.detailModal.classList.remove('is-opening');
+    void els.detailModal.offsetWidth;
+    els.detailModal.classList.add('is-opening');
     els.detailModal.hidden = false;
     document.body.classList.add('modal-open');
   }
@@ -2267,7 +2659,8 @@
         views = views.filter(x => x.name !== name);
         views.push({
           name: name, filter: currentFilter, tag: activeTag,
-          series: activeSeriesId, rating: currentRating, sort: currentSort
+          series: activeSeriesId, rating: currentRating, sort: currentSort,
+          initial: activeInitial
         });
         saveSetting('views', views);
         activeViewName = name;
@@ -2355,9 +2748,78 @@
     cards[j].focus();
   });
 
-  // 空状态里的“添加第一本书”
+  // 作者首字母：点「全部」清除，点字母只留该字母。书架和画廊读的是同一份结果。
+  els.letterBar.addEventListener('click', e => {
+    const btn = e.target.closest('[data-initial]');
+    if (!btn) return;
+    activeInitial = btn.dataset.initial || null;
+    if (activeViewName) { activeViewName = null; renderViewSelect(); }
+    render();
+  });
+
+  function setLayout(mode) {
+    layoutMode = mode === 'gallery' ? 'gallery' : 'shelf';
+    render();
+  }
+  els.layoutShelfBtn.addEventListener('click', () => setLayout('shelf'));
+  els.layoutGalleryBtn.addEventListener('click', () => setLayout('gallery'));
+  els.loadSamplesBtn.addEventListener('click', () => {
+    const n = loadSampleBooks();
+    if (n > 0) {
+      meta.spineSamplesLoaded = true;
+      saveSetting('meta', meta);
+      render();
+    }
+  });
+
+  function moveShelf(dir) {
+    const list = getFilteredBooks();
+    if (!list.length) return;
+    let i = list.findIndex(b => b.id === shelfFocusId);
+    if (i < 0) i = 0;
+    const j = i + dir;
+    if (j < 0 || j >= list.length) return;
+    shelfFocusId = list[j].id;
+    updateShelfSelection();
+    const sel = els.shelfStage.querySelector('.spine-book.is-selected');
+    if (sel) sel.focus();
+  }
+
+  els.shelfStage.addEventListener('click', e => {
+    const actionBtn = e.target.closest('[data-shelf-action]');
+    if (actionBtn) {
+      const action = actionBtn.dataset.shelfAction;
+      if (action === 'prev') moveShelf(-1);
+      else if (action === 'next') moveShelf(1);
+      else if (action === 'open' && shelfFocusId) openDetail(shelfFocusId);
+      else if (action === 'edit' && shelfFocusId) {
+        const book = books.find(b => b.id === shelfFocusId);
+        if (book) openModal(book);
+      } else if (action === 'delete' && shelfFocusId) openDeleteConfirm(shelfFocusId);
+      return;
+    }
+    const spine = e.target.closest('.spine-book');
+    if (!spine || !spine.dataset.id) return;
+    const id = spine.dataset.id;
+    if (batchMode) {
+      if (selectedIds.has(id)) selectedIds.delete(id);
+      else selectedIds.add(id);
+      shelfFocusId = id;
+      els.shelfStage.dataset.sig = ''; // 勾选标记要重画
+      render();
+      return;
+    }
+    if (shelfFocusId === id) openDetail(id);
+    else {
+      shelfFocusId = id;
+      updateShelfSelection();
+    }
+  });
+
+  // 空状态里的“添加第一本书” / “加载示例”
   els.emptyState.addEventListener('click', e => {
     if (e.target.closest('#emptyAddBtn')) openModal();
+    else if (e.target.closest('#emptySampleBtn')) els.loadSamplesBtn.click();
   });
 
   // 弹窗开关
@@ -2531,6 +2993,15 @@
       e.preventDefault();
       els.searchInput.focus();
       return;
+    }
+    if (layoutMode === 'shelf' && !els.shelfStage.hidden) {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); moveShelf(-1); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); moveShelf(1); return; }
+      if (e.key === 'Enter' && shelfFocusId) {
+        const onSpine = e.target && e.target.closest && e.target.closest('.spine-book');
+        if (!onSpine) { e.preventDefault(); openDetail(shelfFocusId); }
+        return;
+      }
     }
     if (e.repeat) return;
     const k = String(e.key).toLowerCase();
@@ -2723,6 +3194,7 @@
     storageReady = true;       // 此后事件处理器产生的写入才会落库
     applyTheme(themePref);
     applyWallpaper();
+    maybeSeedEmptyShelf();
     renderViewSelect();
     render();
   }
