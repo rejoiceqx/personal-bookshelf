@@ -138,23 +138,22 @@
   };
 
   // 复姓先查表，多音字姓按常见姓氏读音。其余汉字交给浏览器的拼音排序。
-  const COMPOUND_SURNAMES = {
-    '欧阳': 'O', '太史': 'T', '端木': 'D', '上官': 'S', '司马': 'S', '东方': 'D',
-    '独孤': 'D', '南宫': 'N', '万俟': 'M', '闻人': 'W', '夏侯': 'X', '诸葛': 'Z',
-    '尉迟': 'Y', '公羊': 'G', '皇甫': 'H', '宗政': 'Z', '濮阳': 'P', '公冶': 'G',
-    '申屠': 'S', '公孙': 'G', '慕容': 'M', '仲孙': 'Z', '钟离': 'Z', '长孙': 'Z',
-    '宇文': 'Y', '司徒': 'S', '鲜于': 'X', '司空': 'S', '闾丘': 'L', '子车': 'Z',
-    '亓官': 'Q', '司寇': 'S', '巫马': 'W', '公西': 'G', '颛孙': 'Z', '壤驷': 'R',
-    '公良': 'G', '漆雕': 'Q', '乐正': 'Y', '宰父': 'Z', '谷梁': 'G', '拓跋': 'T',
-    '夹谷': 'J', '轩辕': 'X', '令狐': 'L', '段干': 'D', '百里': 'B', '呼延': 'H',
-    '东郭': 'D', '南门': 'N', '羊舌': 'Y', '微生': 'W', '左丘': 'Z', '西门': 'X',
-    '第五': 'D', '南荣': 'N', '东里': 'D', '东宫': 'D', '仲长': 'Z', '子书': 'Z',
-    '即墨': 'J', '达奚': 'D', '褚师': 'C'
-  };
-  const SURNAME_INITIAL = {
-    '曾': 'Z', '单': 'S', '仇': 'Q', '解': 'X', '乐': 'Y', '区': 'O',
-    '查': 'Z', '翟': 'Z', '覃': 'Q', '繁': 'P', '折': 'S', '朴': 'P', '盖': 'G'
-  };
+  // 复姓、多音字姓 → 首字母。两个字加一个字母，运行时拆开，对照表和原来一致。
+  const COMPOUND_SURNAMES = Object.fromEntries(
+    ('欧阳O 太史T 端木D 上官S 司马S 东方D 独孤D 南宫N 万俟M 闻人W 夏侯X 诸葛Z ' +
+     '尉迟Y 公羊G 皇甫H 宗政Z 濮阳P 公冶G 申屠S 公孙G 慕容M 仲孙Z 钟离Z 长孙Z ' +
+     '宇文Y 司徒S 鲜于X 司空S 闾丘L 子车Z 亓官Q 司寇S 巫马W 公西G 颛孙Z 壤驷R ' +
+     '公良G 漆雕Q 乐正Y 宰父Z 谷梁G 拓跋T 夹谷J 轩辕X 令狐L 段干D 百里B 呼延H ' +
+     '东郭D 南门N 羊舌Y 微生W 左丘Z 西门X 第五D 南荣N 东里D 东宫D 仲长Z 子书Z ' +
+     '即墨J 达奚D 褚师C').split(' ').map(function (pair) {
+      return [pair.slice(0, -1), pair.slice(-1)];
+    })
+  );
+  const SURNAME_INITIAL = Object.fromEntries(
+    '曾Z 单S 仇Q 解X 乐Y 区O 查Z 翟Z 覃Q 繁P 折S 朴P 盖G'.split(' ').map(function (pair) {
+      return [pair.slice(0, -1), pair.slice(-1)];
+    })
+  );
   // 拼音分区锚点，必须按 A–Z 排列（中文无 I / U / V 声母）
   const PINYIN_ANCHORS = [
     ['A', '阿'], ['B', '八'], ['C', '嚓'], ['D', '咑'], ['E', '妸'], ['F', '发'],
@@ -165,140 +164,42 @@
   const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
   // ---------- DOM ----------
-  const els = {
-    searchInput: document.getElementById('searchInput'),
-    themeToggle: document.getElementById('themeToggle'),
-    addBookBtn: document.getElementById('addBookBtn'),
-    exportBtn: document.getElementById('exportBtn'),
-    importBtn: document.getElementById('importBtn'),
-    importInput: document.getElementById('importInput'),
-    settingsBtn: document.getElementById('settingsBtn'),
-    settingsModal: document.getElementById('settingsModal'),
-    settingsCloseBtn: document.getElementById('settingsCloseBtn'),
-    wallpaperLayer: document.getElementById('wallpaperLayer'),
-    wallpaperImg: document.getElementById('wallpaperImg'),
-    wallpaperThumb: document.getElementById('wallpaperThumb'),
-    wallpaperInput: document.getElementById('wallpaperInput'),
-    uploadWallpaperBtn: document.getElementById('uploadWallpaperBtn'),
-    resetWallpaperBtn: document.getElementById('resetWallpaperBtn'),
-    blurRange: document.getElementById('blurRange'),
-    blurValue: document.getElementById('blurValue'),
-    dimRange: document.getElementById('dimRange'),
-    dimValue: document.getElementById('dimValue'),
-    storageEstimate: document.getElementById('storageEstimate'),
-    lastExportInfo: document.getElementById('lastExportInfo'),
-    copyDataBtn: document.getElementById('copyDataBtn'),
-    filterPills: document.getElementById('filterPills'),
-    tagFilters: document.getElementById('tagFilters'),
-    ratingSelect: document.getElementById('ratingSelect'),
-    sortSelect: document.getElementById('sortSelect'),
-    viewSelect: document.getElementById('viewSelect'),
-    viewSaveBtn: document.getElementById('viewSaveBtn'),
-    viewDeleteBtn: document.getElementById('viewDeleteBtn'),
-    seriesSelect: document.getElementById('seriesSelect'),
-    seriesInfoBtn: document.getElementById('seriesInfoBtn'),
-    statsBtn: document.getElementById('statsBtn'),
-    statsModal: document.getElementById('statsModal'),
-    statsCloseBtn: document.getElementById('statsCloseBtn'),
-    goalYearLabel: document.getElementById('goalYearLabel'),
-    goalText: document.getElementById('goalText'),
-    goalBar: document.getElementById('goalBar'),
-    goalInput: document.getElementById('goalInput'),
-    goalSaveBtn: document.getElementById('goalSaveBtn'),
-    statFinishedYear: document.getElementById('statFinishedYear'),
-    statFinishedMonth: document.getElementById('statFinishedMonth'),
-    statReading: document.getElementById('statReading'),
-    statUnread: document.getElementById('statUnread'),
-    statAvg: document.getElementById('statAvg'),
-    statPagesMonth: document.getElementById('statPagesMonth'),
-    statPagesYear: document.getElementById('statPagesYear'),
-    statsTags: document.getElementById('statsTags'),
-    batchToggleBtn: document.getElementById('batchToggleBtn'),
-    batchBar: document.getElementById('batchBar'),
-    batchCount: document.getElementById('batchCount'),
-    batchTagAddBtn: document.getElementById('batchTagAddBtn'),
-    batchTagRemoveBtn: document.getElementById('batchTagRemoveBtn'),
-    batchDeleteBtn: document.getElementById('batchDeleteBtn'),
-    batchExitBtn: document.getElementById('batchExitBtn'),
-    seriesModal: document.getElementById('seriesModal'),
-    seriesModalTitle: document.getElementById('seriesModalTitle'),
-    seriesModalCloseBtn: document.getElementById('seriesModalCloseBtn'),
-    seriesNameInput: document.getElementById('seriesNameInput'),
-    seriesDescInput: document.getElementById('seriesDescInput'),
-    seriesSortSelect: document.getElementById('seriesSortSelect'),
-    seriesTotalProgress: document.getElementById('seriesTotalProgress'),
-    seriesCounts: document.getElementById('seriesCounts'),
-    seriesBookList: document.getElementById('seriesBookList'),
-    seriesSaveBtn: document.getElementById('seriesSaveBtn'),
-    seriesDeleteBtn: document.getElementById('seriesDeleteBtn'),
-    resultCount: document.getElementById('resultCount'),
-    letterBar: document.getElementById('letterBar'),
-    layoutShelfBtn: document.getElementById('layoutShelfBtn'),
-    layoutGalleryBtn: document.getElementById('layoutGalleryBtn'),
-    loadSamplesBtn: document.getElementById('loadSamplesBtn'),
-    shelfStage: document.getElementById('shelfStage'),
-    grid: document.getElementById('grid'),
-    emptyState: document.getElementById('emptyState'),
-
-    bookModal: document.getElementById('bookModal'),
-    modalTitle: document.getElementById('modalTitle'),
-    modalCloseBtn: document.getElementById('modalCloseBtn'),
-    bookForm: document.getElementById('bookForm'),
-    coverPreview: document.getElementById('coverPreview'),
-    coverInput: document.getElementById('coverInput'),
-    uploadCoverBtn: document.getElementById('uploadCoverBtn'),
-    removeCoverBtn: document.getElementById('removeCoverBtn'),
-    titleInput: document.getElementById('titleInput'),
-    authorInput: document.getElementById('authorInput'),
-    publisherInput: document.getElementById('publisherInput'),
-    purchaseDateInput: document.getElementById('purchaseDateInput'),
-    typeInput: document.getElementById('typeInput'),
-    statusInput: document.getElementById('statusInput'),
-    starRating: document.getElementById('starRating'),
-    progressTypeInput: document.getElementById('progressTypeInput'),
-    progressValueInput: document.getElementById('progressValueInput'),
-    progressTotalInput: document.getElementById('progressTotalInput'),
-    progressUnitRow: document.getElementById('progressUnitRow'),
-    progressUnitInput: document.getElementById('progressUnitInput'),
-    seriesSelectInput: document.getElementById('seriesSelectInput'),
-    newSeriesInput: document.getElementById('newSeriesInput'),
-    tagChips: document.getElementById('tagChips'),
-    tagInput: document.getElementById('tagInput'),
-    tagSuggest: document.getElementById('tagSuggest'),
-    notesInput: document.getElementById('notesInput'),
-    cancelBtn: document.getElementById('cancelBtn'),
-
-    detailModal: document.getElementById('detailModal'),
-    detailTitle: document.getElementById('detailTitle'),
-    detailPrevBtn: document.getElementById('detailPrevBtn'),
-    detailNextBtn: document.getElementById('detailNextBtn'),
-    detailCloseBtn: document.getElementById('detailCloseBtn'),
-    detailBody: document.getElementById('detailBody'),
-    detailCover: document.getElementById('detailCover'),
-    detailExtra: document.getElementById('detailExtra'),
-    detailStatusSelect: document.getElementById('detailStatusSelect'),
-    detailProgressType: document.getElementById('detailProgressType'),
-    detailProgressValue: document.getElementById('detailProgressValue'),
-    detailProgressTotal: document.getElementById('detailProgressTotal'),
-    detailProgressUnit: document.getElementById('detailProgressUnit'),
-    detailProgressPct: document.getElementById('detailProgressPct'),
-    historyList: document.getElementById('historyList'),
-    historyBlock: document.getElementById('historyBlock'),
-    mdEditTab: document.getElementById('mdEditTab'),
-    mdPreviewTab: document.getElementById('mdPreviewTab'),
-    mdPreview: document.getElementById('mdPreview'),
-    detailNotesInput: document.getElementById('detailNotesInput'),
-    detailEditBtn: document.getElementById('detailEditBtn'),
-    detailSaveNotesBtn: document.getElementById('detailSaveNotesBtn'),
-
-    confirmModal: document.getElementById('confirmModal'),
-    confirmTitle: document.getElementById('confirmTitle'),
-    confirmText: document.getElementById('confirmText'),
-    confirmInput: document.getElementById('confirmInput'),
-    confirmButtons: document.getElementById('confirmButtons'),
-
-    toast: document.getElementById('toast')
-  };
+  // 属性名与页面 id 相同，启动时一次性取齐。
+  const els = {};
+  [
+    'searchInput', 'themeToggle', 'addBookBtn', 'exportBtn',
+    'importBtn', 'importInput', 'settingsBtn', 'settingsModal',
+    'settingsCloseBtn', 'wallpaperLayer', 'wallpaperImg', 'wallpaperThumb',
+    'wallpaperInput', 'uploadWallpaperBtn', 'resetWallpaperBtn', 'blurRange',
+    'blurValue', 'dimRange', 'dimValue', 'storageEstimate',
+    'lastExportInfo', 'copyDataBtn', 'filterPills', 'tagFilters',
+    'ratingSelect', 'sortSelect', 'viewSelect', 'viewSaveBtn',
+    'viewDeleteBtn', 'seriesSelect', 'seriesInfoBtn', 'statsBtn',
+    'statsModal', 'statsCloseBtn', 'goalYearLabel', 'goalText',
+    'goalBar', 'goalInput', 'goalSaveBtn', 'statFinishedYear',
+    'statFinishedMonth', 'statReading', 'statUnread', 'statAvg',
+    'statPagesMonth', 'statPagesYear', 'statsTags', 'batchToggleBtn',
+    'batchBar', 'batchCount', 'batchTagAddBtn', 'batchTagRemoveBtn',
+    'batchDeleteBtn', 'batchExitBtn', 'seriesModal', 'seriesModalTitle',
+    'seriesModalCloseBtn', 'seriesNameInput', 'seriesDescInput', 'seriesSortSelect',
+    'seriesTotalProgress', 'seriesCounts', 'seriesBookList', 'seriesSaveBtn',
+    'seriesDeleteBtn', 'resultCount', 'letterBar', 'layoutShelfBtn',
+    'layoutGalleryBtn', 'loadSamplesBtn', 'shelfStage', 'grid',
+    'emptyState', 'bookModal', 'modalTitle', 'modalCloseBtn',
+    'bookForm', 'coverPreview', 'coverInput', 'uploadCoverBtn',
+    'removeCoverBtn', 'titleInput', 'authorInput', 'publisherInput',
+    'purchaseDateInput', 'typeInput', 'statusInput', 'starRating',
+    'progressTypeInput', 'progressValueInput', 'progressTotalInput', 'progressUnitRow',
+    'progressUnitInput', 'seriesSelectInput', 'newSeriesInput', 'tagChips',
+    'tagInput', 'tagSuggest', 'notesInput', 'cancelBtn',
+    'detailModal', 'detailTitle', 'detailPrevBtn', 'detailNextBtn',
+    'detailCloseBtn', 'detailBody', 'detailCover', 'detailExtra',
+    'detailStatusSelect', 'detailProgressType', 'detailProgressValue', 'detailProgressTotal',
+    'detailProgressUnit', 'detailProgressPct', 'historyList', 'historyBlock',
+    'mdEditTab', 'mdPreviewTab', 'mdPreview', 'detailNotesInput',
+    'detailEditBtn', 'detailSaveNotesBtn', 'confirmModal', 'confirmTitle',
+    'confirmText', 'confirmInput', 'confirmButtons', 'toast'
+  ].forEach(function (id) { els[id] = document.getElementById(id); });
 
   // ---------- 状态 ----------
   // 数据在 boot() → initStorage() 完成后加载；此处先声明空值。
@@ -679,19 +580,14 @@
     }[ch]));
   }
 
-  function todayStr() {
-    const d = new Date();
-    return d.getFullYear() + '-' +
-      String(d.getMonth() + 1).padStart(2, '0') + '-' +
-      String(d.getDate()).padStart(2, '0');
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function formatYmd(d) {
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   }
-
+  function todayStr() { return formatYmd(new Date()); }
   function timeToDateStr(t) {
     const d = new Date(Number(t));
-    if (isNaN(d.getTime())) return null;
-    return d.getFullYear() + '-' +
-      String(d.getMonth() + 1).padStart(2, '0') + '-' +
-      String(d.getDate()).padStart(2, '0');
+    return isNaN(d.getTime()) ? null : formatYmd(d);
   }
 
   function normalizeDate(v) {
@@ -699,11 +595,14 @@
   }
 
   // 按书名取一色。书架书脊、正面占位、画廊无封面卡片共用这一套。
-  function coverTone(title) {
+  function titleSum(title) {
     const t = title || '';
     let sum = 0;
     for (let i = 0; i < t.length; i++) sum += t.charCodeAt(i);
-    return SHELF_LOOK.covers[sum % SHELF_LOOK.covers.length];
+    return sum;
+  }
+  function coverTone(title) {
+    return SHELF_LOOK.covers[titleSum(title) % SHELF_LOOK.covers.length];
   }
 
   let pinyinCollator = null;
@@ -1237,16 +1136,17 @@
   // 封面地址：回退模式直接用 dataURL；IndexedDB 模式按书籍 id 缓存 objectURL，
   // 同一 id 换了 Blob（重新上传）时自动重建，render 时清理已删除书籍的条目
   const coverUrls = new Map(); // bookId -> { src, blob }
+  function rememberBlobUrl(prev, blob) {
+    if (prev && prev.blob === blob) return prev;
+    if (prev) URL.revokeObjectURL(prev.src);
+    return { src: URL.createObjectURL(blob), blob: blob };
+  }
   function coverSrcOf(book) {
     if (!book.cover) return '';
     if (typeof book.cover === 'string') return book.cover;
-    let e = coverUrls.get(book.id);
-    if (!e || e.blob !== book.cover) {
-      if (e) URL.revokeObjectURL(e.src);
-      e = { src: URL.createObjectURL(book.cover), blob: book.cover };
-      coverUrls.set(book.id, e);
-    }
-    return e.src;
+    const next = rememberBlobUrl(coverUrls.get(book.id), book.cover);
+    coverUrls.set(book.id, next);
+    return next.src;
   }
 
   function pruneCoverUrls() {
@@ -1397,10 +1297,7 @@
   }
 
   function spineHeight(title) {
-    const t = title || '';
-    let sum = 0;
-    for (let i = 0; i < t.length; i++) sum += t.charCodeAt(i);
-    return 320 + (sum % 40);
+    return 320 + (titleSum(title) % 40);
   }
 
   function shelfFrontHtml(book) {
@@ -2003,11 +1900,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const d = new Date();
-    const stamp = d.getFullYear() + '-' +
-      String(d.getMonth() + 1).padStart(2, '0') + '-' +
-      String(d.getDate()).padStart(2, '0') + '-' +
-      String(d.getHours()).padStart(2, '0') +
-      String(d.getMinutes()).padStart(2, '0');
+    const stamp = formatYmd(d) + '-' + pad2(d.getHours()) + pad2(d.getMinutes());
     a.href = url;
     a.download = 'my-bookshelf-' + stamp + '.json';
     document.body.appendChild(a);
@@ -2130,14 +2023,24 @@
   }
 
   // ---------- 弹窗关闭动画 ----------
+  // 弹窗和它的关闭函数。顺序就是 Esc 从先到后关掉哪一个。
+  const MODALS = [
+    [els.bookModal, closeModal],
+    [els.detailModal, closeDetail],
+    [els.confirmModal, closeConfirm],
+    [els.settingsModal, closeSettings],
+    [els.statsModal, closeStats],
+    [els.seriesModal, closeSeriesModal]
+  ];
+  function anyModalOpen() {
+    return MODALS.some(function (pair) { return !pair[0].hidden; });
+  }
   function animateCloseOverlay(overlay) {
     overlay.classList.add('modal-closing');
     setTimeout(() => {
       overlay.hidden = true;
       overlay.classList.remove('modal-closing');
-      const anyOpen = [els.bookModal, els.detailModal, els.confirmModal,
-                       els.settingsModal, els.statsModal, els.seriesModal].some(m => !m.hidden);
-      if (!anyOpen) document.body.classList.remove('modal-open');
+      if (!anyModalOpen()) document.body.classList.remove('modal-open');
     }, MODAL_CLOSE_MS);
   }
 
@@ -2203,10 +2106,7 @@
   function modalCoverSrc() {
     if (!modalCover) return null;
     if (typeof modalCover === 'string') return modalCover;
-    if (!modalPreviewEntry || modalPreviewEntry.blob !== modalCover) {
-      if (modalPreviewEntry) URL.revokeObjectURL(modalPreviewEntry.src);
-      modalPreviewEntry = { src: URL.createObjectURL(modalCover), blob: modalCover };
-    }
+    modalPreviewEntry = rememberBlobUrl(modalPreviewEntry, modalCover);
     return modalPreviewEntry.src;
   }
 
@@ -2471,21 +2371,11 @@
     hero.classList.add('cover-flight');
     hero.setAttribute('aria-hidden', 'true');
     hero.style.setProperty('--turn', '1');
-    hero.style.position = 'fixed';
+    // 定位和尺寸跟着这本书的封面走。其余（固定定位、取消书脊宽度）由 .cover-flight 负责。
     hero.style.left = from.left + 'px';
     hero.style.top = from.top + 'px';
     hero.style.width = from.width + 'px';
     hero.style.height = from.height + 'px';
-    hero.style.right = 'auto';
-    hero.style.bottom = 'auto';
-    hero.style.minWidth = '0';
-    hero.style.maxWidth = 'none';
-    hero.style.margin = '0';
-    hero.style.zIndex = '160';
-    hero.style.pointerEvents = 'none';
-    hero.style.visibility = 'visible';
-    hero.style.transformOrigin = 'top left';
-    hero.style.transform = 'none';
     const endShift = 'translate(' + (coverRect.left - from.left) + 'px, ' +
       (coverRect.top - from.top) + 'px) scale(' + (coverRect.width / from.width) + ', ' +
       (coverRect.height / from.height) + ')';
@@ -3180,36 +3070,20 @@
   });
 
   // 点击遮罩关闭
-  [
-    [els.bookModal, closeModal],
-    [els.detailModal, closeDetail],
-    [els.confirmModal, closeConfirm],
-    [els.settingsModal, closeSettings],
-    [els.statsModal, closeStats],
-    [els.seriesModal, closeSeriesModal]
-  ].forEach(pair => {
-    const overlay = pair[0], closeFn = pair[1];
-    overlay.addEventListener('click', e => {
-      if (e.target === overlay) closeFn();
+  MODALS.forEach(function (pair) {
+    pair[0].addEventListener('click', function (e) {
+      if (e.target === pair[0]) pair[1]();
     });
   });
 
   // Escape 关闭
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
-    if (!els.bookModal.hidden) closeModal();
-    else if (!els.detailModal.hidden) closeDetail();
-    else if (!els.confirmModal.hidden) closeConfirm();
-    else if (!els.settingsModal.hidden) closeSettings();
-    else if (!els.statsModal.hidden) closeStats();
-    else if (!els.seriesModal.hidden) closeSeriesModal();
+    const openModalPair = MODALS.find(function (pair) { return !pair[0].hidden; });
+    if (openModalPair) openModalPair[1]();
   });
 
   // 快捷键（输入框聚焦与弹窗打开时屏蔽，Esc 除外）
-  function anyModalOpen() {
-    return [els.bookModal, els.detailModal, els.confirmModal, els.settingsModal,
-            els.statsModal, els.seriesModal].some(m => !m.hidden);
-  }
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') return; // 已由上方处理
     const t = e.target;
@@ -3255,22 +3129,25 @@
   els.batchTagRemoveBtn.addEventListener('click', () => openBatchTagModal('remove'));
   els.batchDeleteBtn.addEventListener('click', openBatchDeleteConfirm);
 
+  // 选一张图：清空 input 以便再次选同一文件，非图片和读取失败都只提示。
+  function bindImagePick(input, button, onFile) {
+    button.addEventListener('click', function () { input.click(); });
+    input.addEventListener('change', async function () {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      if (!file.type || file.type.indexOf('image/') !== 0) {
+        showToast('请选择图片文件');
+        return;
+      }
+      try { await onFile(file); }
+      catch (err) { showToast('图片读取失败，请换一张试试'); }
+    });
+  }
   // 封面上传（500px / 0.75 强压缩）
-  els.uploadCoverBtn.addEventListener('click', () => els.coverInput.click());
-  els.coverInput.addEventListener('change', async () => {
-    const file = els.coverInput.files && els.coverInput.files[0];
-    els.coverInput.value = ''; // 允许重复选择同一文件
-    if (!file) return;
-    if (!file.type || file.type.indexOf('image/') !== 0) {
-      showToast('请选择图片文件');
-      return;
-    }
-    try {
-      modalCover = await compressImage(file, COVER_MAX_DIM, COVER_QUALITY);
-      updateCoverPreview();
-    } catch (err) {
-      showToast('图片读取失败，请换一张试试');
-    }
+  bindImagePick(els.coverInput, els.uploadCoverBtn, async function (file) {
+    modalCover = await compressImage(file, COVER_MAX_DIM, COVER_QUALITY);
+    updateCoverPreview();
   });
   els.removeCoverBtn.addEventListener('click', () => {
     modalCover = null;
@@ -3328,24 +3205,12 @@
   // 外观设置
   els.settingsBtn.addEventListener('click', openSettings);
   els.settingsCloseBtn.addEventListener('click', closeSettings);
-  els.uploadWallpaperBtn.addEventListener('click', () => els.wallpaperInput.click());
-  els.wallpaperInput.addEventListener('change', async () => {
-    const file = els.wallpaperInput.files && els.wallpaperInput.files[0];
-    els.wallpaperInput.value = ''; // 允许重复选择同一文件
-    if (!file) return;
-    if (!file.type || file.type.indexOf('image/') !== 0) {
-      showToast('请选择图片文件');
-      return;
-    }
-    try {
-      wallpaper.data = await compressImage(file, WALLPAPER_MAX_DIM, WALLPAPER_QUALITY);
-      if (wallpaper.dim === 0) wallpaper.dim = 35; // 首次设壁纸默认加轻遮罩，保证内容可读
-      applyWallpaper();
-      saveWallpaper();
-      showToast('壁纸已更新');
-    } catch (err) {
-      showToast('图片读取失败，请换一张试试');
-    }
+  bindImagePick(els.wallpaperInput, els.uploadWallpaperBtn, async function (file) {
+    wallpaper.data = await compressImage(file, WALLPAPER_MAX_DIM, WALLPAPER_QUALITY);
+    if (wallpaper.dim === 0) wallpaper.dim = 35; // 首次设壁纸默认加轻遮罩，保证内容可读
+    applyWallpaper();
+    saveWallpaper();
+    showToast('壁纸已更新');
   });
   els.resetWallpaperBtn.addEventListener('click', () => {
     wallpaper = { data: null, blur: 0, dim: 0 };
