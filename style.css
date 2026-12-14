@@ -1646,6 +1646,10 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   min-height: 380px;
   padding: 48px 24px 12px 24px;
   overflow-x: auto;
+  /* 侧过去的封面投影盒比这一行高出约 20px。overflow-x:auto 会把纵向也变成可滚动，
+     于是在行的右缘画出一根竖向滚动条。画出来的书和悬停上抬都在内边距里，
+     纵向直接裁掉溢出即可，左右滚动、箭头和拖动换书都不受影响。 */
+  overflow-y: hidden;
   touch-action: pan-y;
 }
 .shelf-nav-row {
