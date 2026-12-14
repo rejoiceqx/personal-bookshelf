@@ -1665,7 +1665,7 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   border: 0;
   padding: 0;
   margin: 0;
-  width: 52px;
+  width: 46px;
   height: var(--book-h, 300px);
   flex: none;
   background: transparent;
@@ -1717,7 +1717,16 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   display: flex;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  box-shadow: none;
+  /* 书脊朝前时封面仍在侧面，会漏出浅色竖条，底边也会掉出一截短线。
+     停稳后再藏起封面；翻成封面的那一下立刻显示，转回去时等转完再藏。 */
+  visibility: hidden;
+  transition: visibility 0s linear 0.55s;
+}
+.spine-book.is-selected .spine-front {
+  visibility: visible;
   box-shadow: 0 16px 28px rgba(0, 0, 0, 0.28);
+  transition: visibility 0s linear 0s;
 }
 .spine-copy {
   position: absolute;
@@ -1819,11 +1828,15 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
 }
 .empty-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
 
-/* 手卷详情 */
-#detailModal { padding: 28px 20px; }
+/* 手卷详情：横排，桌面一屏，纸面本身不出现滚动条 */
+#detailModal {
+  padding: 16px 24px;
+  overflow: hidden;
+}
 .scroll-sheet {
-  width: min(1120px, 96vw);
-  height: min(740px, 88vh);
+  width: min(1040px, calc(100vw - 48px));
+  max-height: calc(100vh - 32px);
+  height: auto;
   display: flex;
   align-items: stretch;
   transform-origin: center center;
@@ -1855,7 +1868,7 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   min-width: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
   background:
     linear-gradient(180deg, rgba(255, 252, 245, 0.55), transparent 90px),
     var(--scroll-paper);
@@ -1866,7 +1879,7 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 18px 0;
+  padding: 12px 18px 0;
   flex: none;
 }
 .scroll-toolbar .btn-ghost,
@@ -1888,74 +1901,76 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   border: 1px solid rgba(80, 55, 30, 0.28);
   border-radius: 4px;
 }
-.scroll-read {
-  flex: 1;
-  min-height: 320px;
-  display: flex;
-  align-items: stretch;
-  padding: 8px 8px 4px 18px;
+.detail-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 168px;
+  column-gap: 28px;
+  align-items: start;
+  padding: 10px 22px 0 26px;
 }
-#detailModal .detail-body {
-  display: contents;
-  padding: 0;
-}
+.detail-main { min-width: 0; }
+#detailModal .detail-body { padding: 0; }
 .scroll-title {
-  order: 2;
-  writing-mode: vertical-rl;
-  font-size: 48px;
+  writing-mode: horizontal-tb;
+  font-size: 36px;
   font-weight: 600;
-  letter-spacing: 0.22em;
-  line-height: 1.15;
-  margin: 8px 10px;
-  max-height: 460px;
+  letter-spacing: 0.14em;
+  line-height: 1.25;
+  margin: 0 0 12px;
+  max-height: none;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.scroll-columns {
-  order: 1;
-  flex: 1;
-  min-width: 0;
+.meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 28px;
+}
+.meta-item,
+.meta-blurb {
   display: flex;
-  flex-direction: row-reverse;
-  justify-content: flex-start;
-  gap: 12px;
-  overflow: auto;
-  padding: 8px 6px 8px 12px;
-}
-.scroll-col {
-  writing-mode: vertical-rl;
-  max-height: 420px;
-}
-.scroll-col h3 {
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
   margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.meta-k {
+  flex: none;
   font-size: 13px;
   font-weight: 650;
-  letter-spacing: 0.24em;
+  letter-spacing: 0.12em;
   color: var(--scroll-accent);
 }
-.scroll-col p {
-  margin: 12px 0 0;
-  font-size: 16px;
-  line-height: 1.75;
-  letter-spacing: 0.08em;
+.meta-v {
+  min-width: 0;
+  letter-spacing: 0.03em;
+}
+.meta-blurb { margin-top: 8px; }
+.meta-blurb .meta-v {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .scroll-extra {
-  margin: 0 22px 8px;
+  margin: 10px 0 0;
   color: var(--scroll-muted);
   font-size: 13px;
   letter-spacing: 0.04em;
 }
 .scroll-cover {
-  order: 3;
-  width: 196px;
-  flex: none;
-  margin: 12px 18px 12px 6px;
-  align-self: center;
+  width: 168px;
+  margin: 2px 0 0;
 }
 .scroll-cover img,
 .scroll-cover-plain,
 #detailModal .detail-cover-placeholder {
-  width: 196px;
-  height: 276px;
+  width: 168px;
+  height: 236px;
   display: block;
   object-fit: cover;
   box-shadow: 0 16px 32px rgba(70, 45, 20, 0.22);
@@ -1965,21 +1980,43 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  gap: 10px;
   padding: 16px;
+  text-align: center;
 }
-.scroll-cover-plain span,
-.scroll-cover-plain small {
-  writing-mode: vertical-rl;
-  letter-spacing: 0.18em;
+#detailModal .scroll-cover-plain span,
+#detailModal .scroll-cover-plain small {
+  writing-mode: horizontal-tb;
+  letter-spacing: 0.12em;
 }
-.scroll-cover-plain span { font-size: 30px; }
-.scroll-cover-plain small { font-size: 14px; opacity: 0.72; }
+#detailModal .scroll-cover-plain span {
+  font-size: 26px;
+  line-height: 1.35;
+}
+#detailModal .scroll-cover-plain small { font-size: 14px; opacity: 0.72; }
+.detail-form {
+  margin-top: 12px;
+  padding: 12px 22px 14px 26px;
+  border-top: 1px solid rgba(80, 55, 30, 0.12);
+}
 
 #detailModal .detail-progress-edit,
 #detailModal .detail-notes {
   color: var(--scroll-ink);
 }
+#detailModal .detail-progress-edit {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  gap: 8px 24px;
+  align-items: end;
+  padding: 0;
+}
+#detailModal .detail-record-row { margin-bottom: 0; }
+#detailModal .history-block {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+#detailModal .history-list { max-height: 64px; }
 #detailModal .detail-record-row > label,
 #detailModal .detail-notes label,
 #detailModal .history-block > label {
@@ -1994,11 +2031,22 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   color: var(--scroll-ink);
   border-color: rgba(80, 55, 30, 0.22);
 }
-#detailModal .detail-notes { padding-top: 0; }
+#detailModal .detail-notes {
+  padding: 10px 0 0;
+}
+#detailModal .detail-notes textarea,
+#detailModal .md-preview {
+  min-height: 58px;
+  height: 58px;
+  max-height: 58px;
+  resize: none;
+  overflow: auto;
+}
+#detailModal .detail-actions { margin-top: 8px; }
 #detailModal .history-item { color: var(--scroll-muted); border-bottom-color: rgba(80, 55, 30, 0.15); }
 .scroll-paper .detail-progress-edit,
 .scroll-paper .detail-notes {
-  border-top: 1px solid rgba(80, 55, 30, 0.12);
+  border-top: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

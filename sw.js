@@ -1,5 +1,5 @@
 /* ============================================================
-   个人阅读角落 — Service Worker（书脊书架 spine-2）
+   个人阅读角落 — Service Worker（书脊书架 spine-3）
    职责仅限于：预缓存应用静态资源，让应用可离线打开。
    不做离线数据同步、后台任务，也不接触任何书籍数据
    （书籍 / 封面 / 设置全部在 IndexedDB，不经过 Service Worker）。
@@ -8,15 +8,15 @@
    CACHE_VERSION 与 PRECACHE 中对应的版本参数。
    ============================================================ */
 
-const CACHE_VERSION = 'spine-2';
+const CACHE_VERSION = 'spine-3';
 const CACHE_NAME = 'bookshelf-static-' + CACHE_VERSION;
 
 // 应用运行所需的全部静态资源（与 index.html 的引用版本参数保持一致）
 const PRECACHE = [
   './',
   './index.html',
-  './style.css?v=spine-2',
-  './app.js?v=spine-2',
+  './style.css?v=spine-3',
+  './app.js?v=spine-3',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

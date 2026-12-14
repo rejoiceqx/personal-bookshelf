@@ -274,6 +274,7 @@
     detailNextBtn: document.getElementById('detailNextBtn'),
     detailCloseBtn: document.getElementById('detailCloseBtn'),
     detailBody: document.getElementById('detailBody'),
+    detailCover: document.getElementById('detailCover'),
     detailExtra: document.getElementById('detailExtra'),
     detailStatusSelect: document.getElementById('detailStatusSelect'),
     detailProgressType: document.getElementById('detailProgressType'),
@@ -2409,9 +2410,9 @@
     const s = book.seriesId ? getSeries(book.seriesId) : null;
     const tagsText = (book.tags || []).length ? (book.tags || []).join(' · ') : '无';
     const notesText = String(book.notes || '').trim() || '暂无简介';
-    function scrollCol(label, text) {
-      return '<section class="scroll-col"><h3>' + escapeHtml(label) + '</h3>' +
-        '<p>' + escapeHtml(text) + '</p></section>';
+    function metaItem(label, text) {
+      return '<div class="meta-item"><span class="meta-k">' + escapeHtml(label) +
+        '</span><span class="meta-v">' + escapeHtml(text) + '</span></div>';
     }
     const extraBits = [];
     if (book.purchaseDate) extraBits.push('购于 ' + book.purchaseDate);
@@ -2420,16 +2421,17 @@
     if ((book.rating || 0) >= 1) extraBits.push(book.rating + ' 星');
 
     els.detailBody.innerHTML =
-      '<div class="scroll-columns">' +
-        scrollCol('作者', book.author || '佚名') +
-        scrollCol('简介', notesText) +
-        scrollCol('标签', tagsText) +
-        scrollCol('出版', book.publisher || '未填写') +
-        scrollCol('放入日期', formatAddedDate(book)) +
-        scrollCol('阅读状态', STATUS_LABELS[book.status] || '未读') +
-        scrollCol('进度', progressLabel(book)) +
+      '<div class="meta-grid">' +
+        metaItem('作者', book.author || '佚名') +
+        metaItem('出版', book.publisher || '未填写') +
+        metaItem('标签', tagsText) +
+        metaItem('放入日期', formatAddedDate(book)) +
+        metaItem('阅读状态', STATUS_LABELS[book.status] || '未读') +
+        metaItem('进度', progressLabel(book)) +
       '</div>' +
-      '<div class="scroll-cover">' + cover + '</div>';
+      '<p class="meta-blurb"><span class="meta-k">简介</span><span class="meta-v">' +
+        escapeHtml(notesText) + '</span></p>';
+    els.detailCover.innerHTML = cover;
 
     const extraLine = [TYPE_LABELS[book.type] || ''];
     if (s) extraLine.push('系列 ' + s.name);
@@ -2438,11 +2440,10 @@
     els.detailExtra.hidden = !els.detailExtra.textContent;
 
     // 封面加载失败时降级为占位封面
-    const dimg = els.detailBody.querySelector('.scroll-cover img');
+    const dimg = els.detailCover.querySelector('img');
     if (dimg) {
       dimg.addEventListener('error', () => {
-        const box = els.detailBody.querySelector('.scroll-cover');
-        if (box) box.innerHTML = coverPlaceholderHtml(book, 'detail-cover-placeholder');
+        els.detailCover.innerHTML = coverPlaceholderHtml(book, 'detail-cover-placeholder');
       }, { once: true });
     }
 
