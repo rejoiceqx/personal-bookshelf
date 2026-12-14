@@ -9,7 +9,7 @@
   <title>我的阅读角落</title>
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=1.3.0">
+  <link rel="stylesheet" href="style.css?v=spine-8">
 </head>
 <body>
   <!-- 自定义壁纸层（设置了壁纸时显示） -->
@@ -88,6 +88,20 @@
         </div>
       </div>
     </div>
+
+    <!-- 书脊书架 / 画廊：同一套筛选，只是排列不同。配色与字体见 style.css 里的「书脊」变量。 -->
+    <div class="shelf-tools">
+      <div class="letter-bar" id="letterBar" role="tablist" aria-label="按作者拼音首字母筛选"></div>
+      <div class="layout-switch">
+        <div class="layout-pills" role="tablist" aria-label="书架或画廊">
+          <button class="pill active" id="layoutShelfBtn" type="button" data-layout="shelf" aria-pressed="true">书架</button>
+          <button class="pill" id="layoutGalleryBtn" type="button" data-layout="gallery" aria-pressed="false">画廊</button>
+        </div>
+        <button class="btn btn-ghost" id="loadSamplesBtn" type="button" title="放入四大名著示例，不会删除已有的书">加载示例</button>
+      </div>
+    </div>
+
+    <section class="shelf-stage" id="shelfStage" aria-label="书脊书架" hidden></section>
 
     <section class="grid" id="grid" aria-label="书籍列表"></section>
 
@@ -215,61 +229,73 @@
     </div>
   </div>
 
-  <!-- 书籍详情弹窗 -->
+  <!-- 书籍详情：横排一屏。字段仍读写原有书籍数据。 -->
   <div class="modal-overlay" id="detailModal" hidden>
-    <div class="modal modal-detail" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
-      <div class="modal-header">
-        <h2 id="detailTitle">书籍详情</h2>
-        <div class="detail-nav">
-          <button class="icon-btn" id="detailPrevBtn" type="button" title="上一本" aria-label="上一本">←</button>
-          <button class="icon-btn" id="detailNextBtn" type="button" title="下一本" aria-label="下一本">→</button>
-          <button class="icon-btn" id="detailCloseBtn" type="button" aria-label="关闭">✕</button>
-        </div>
-      </div>
-      <div class="detail-body" id="detailBody"></div>
-      <div class="detail-progress-edit" id="detailProgressEdit">
-        <div class="detail-record-row">
-          <label for="detailStatusSelect">阅读状态</label>
-          <select id="detailStatusSelect">
-            <option value="unread">未读</option>
-            <option value="reading">在读</option>
-            <option value="read">已读</option>
-          </select>
-        </div>
-        <div class="detail-record-row">
-          <label>阅读进度 <span class="range-value" id="detailProgressPct"></span></label>
-          <div class="progress-edit-row">
-            <select id="detailProgressType" aria-label="进度类型">
-              <option value="percent">百分比</option>
-              <option value="page">页数</option>
-              <option value="custom">自定义</option>
-            </select>
-            <input type="number" id="detailProgressValue" min="0" max="1000000" placeholder="进度" aria-label="当前进度">
-            <span class="progress-sep">/</span>
-            <input type="number" id="detailProgressTotal" min="0" max="1000000" placeholder="总量" aria-label="进度总量">
-            <input type="text" id="detailProgressUnit" maxlength="6" placeholder="单位" aria-label="自定义单位" hidden>
+    <div class="scroll-sheet" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+      <div class="scroll-rod" aria-hidden="true"></div>
+      <div class="scroll-paper">
+        <div class="scroll-toolbar">
+          <button class="btn btn-ghost" id="detailCloseBtn" type="button">合上 <kbd>Esc</kbd></button>
+          <div class="detail-nav">
+            <button class="icon-btn" id="detailPrevBtn" type="button" title="上一本" aria-label="上一本">←</button>
+            <button class="icon-btn" id="detailNextBtn" type="button" title="下一本" aria-label="下一本">→</button>
           </div>
         </div>
-        <div class="history-block" id="historyBlock" hidden>
-          <label>阅读历史</label>
-          <div class="history-list" id="historyList"></div>
+        <div class="detail-stage">
+          <div class="detail-main">
+            <h2 id="detailTitle" class="scroll-title">书籍详情</h2>
+            <div class="detail-body" id="detailBody"></div>
+            <p class="scroll-extra" id="detailExtra"></p>
+          </div>
+          <div class="scroll-cover" id="detailCover"></div>
         </div>
-      </div>
-      <div class="detail-notes">
-        <div class="detail-notes-head">
-          <label for="detailNotesInput">我的想法</label>
-          <div class="md-toggle">
-            <button class="md-tab active" id="mdEditTab" type="button">编辑</button>
-            <button class="md-tab" id="mdPreviewTab" type="button">预览</button>
+        <div class="detail-form">
+          <div class="detail-progress-edit" id="detailProgressEdit">
+            <div class="detail-record-row">
+              <label for="detailStatusSelect">阅读状态</label>
+              <select id="detailStatusSelect">
+                <option value="unread">未读</option>
+                <option value="reading">在读</option>
+                <option value="read">已读</option>
+              </select>
+            </div>
+            <div class="detail-record-row">
+              <label>阅读进度 <span class="range-value" id="detailProgressPct"></span></label>
+              <div class="progress-edit-row">
+                <select id="detailProgressType" aria-label="进度类型">
+                  <option value="percent">百分比</option>
+                  <option value="page">页数</option>
+                  <option value="custom">自定义</option>
+                </select>
+                <input type="number" id="detailProgressValue" min="0" max="1000000" placeholder="进度" aria-label="当前进度">
+                <span class="progress-sep">/</span>
+                <input type="number" id="detailProgressTotal" min="0" max="1000000" placeholder="总量" aria-label="进度总量">
+                <input type="text" id="detailProgressUnit" maxlength="6" placeholder="单位" aria-label="自定义单位" hidden>
+              </div>
+            </div>
+            <div class="history-block" id="historyBlock" hidden>
+              <label>阅读历史</label>
+              <div class="history-list" id="historyList"></div>
+            </div>
+          </div>
+          <div class="detail-notes">
+            <div class="detail-notes-head">
+              <label for="detailNotesInput">简介</label>
+              <div class="md-toggle">
+                <button class="md-tab active" id="mdEditTab" type="button">编辑</button>
+                <button class="md-tab" id="mdPreviewTab" type="button">预览</button>
+              </div>
+            </div>
+            <textarea id="detailNotesInput" rows="2" maxlength="500" placeholder="简介、书摘或随手记的想法。与编辑窗口里的「备注」是同一段文字。支持 # 标题、- 列表、**粗体**、[链接](网址)"></textarea>
+            <div class="md-preview" id="mdPreview" hidden></div>
+            <div class="detail-actions">
+              <button class="btn btn-ghost" id="detailEditBtn" type="button">编辑书籍</button>
+              <button class="btn btn-primary" id="detailSaveNotesBtn" type="button">保存修改</button>
+            </div>
           </div>
         </div>
-        <textarea id="detailNotesInput" rows="4" maxlength="500" placeholder="随手记点想法、书摘、灵感…&#10;支持 # 标题、- 列表、**粗体**、[链接](网址)"></textarea>
-        <div class="md-preview" id="mdPreview" hidden></div>
-        <div class="detail-actions">
-          <button class="btn btn-ghost" id="detailEditBtn" type="button">编辑书籍</button>
-          <button class="btn btn-primary" id="detailSaveNotesBtn" type="button">保存修改</button>
-        </div>
       </div>
+      <div class="scroll-rod" aria-hidden="true"></div>
     </div>
   </div>
 
@@ -414,7 +440,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <noscript>本应用需要启用 JavaScript 才能使用。</noscript>
-  <script src="app.js?v=1.3.0"></script>
+  <script src="app.js?v=spine-8"></script>
   <script>
     // PWA：注册 Service Worker（仅 http/https 下可用；file:// 直开不受影响）
     if ('serviceWorker' in navigator &&
