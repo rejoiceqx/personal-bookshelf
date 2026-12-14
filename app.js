@@ -329,6 +329,7 @@
   let modalTags = [];          // 弹窗中当前的标签列表
 
   let detailBookId = null;     // 详情弹窗当前展示的书 id
+  let detailFlight = null;     // 从书架封面展开详情的进行中的动画
   let detailListIds = [];      // 打开详情时的列表快照（上一本/下一本导航用）
   let confirmCallback = null;  // 通用确认弹窗的回调
 
@@ -2392,6 +2393,168 @@
     }).join('');
   }
 
+  function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  // 落地后清掉飞行层和行内变换。保留 is-from-cover，免得遮罩的淡入再播一遍。
+  function endDetailFlight() {
+    const flight = detailFlight;
+    if (!flight) return;
+    detailFlight = null;
+    if (flight.hero && flight.hero.parentNode) flight.hero.remove();
+    if (els.detailCover) els.detailCover.style.opacity = '';
+    const sheet = els.detailModal.querySelector('.scroll-sheet');
+    if (sheet) {
+      sheet.style.transformOrigin = '';
+      sheet.style.transform = '';
+      sheet.style.clipPath = '';
+    }
+    flight.anims.forEach(function (anim) {
+      try { anim.cancel(); } catch (err) { /* 动画已经结束 */ }
+    });
+  }
+
+  // 合上或重新打开前调用：连同「从封面展开」的遮罩状态一起拆掉。
+  function stopDetailFlight() {
+    endDetailFlight();
+    els.detailModal.classList.remove('is-from-cover');
+  }
+
+  // 从当前选中、已经转到正面的那本封面展开详情。画廊等没有这本书封面时返回 false。
+  function playCoverToDetail(id) {
+    if (layoutMode !== 'shelf' || !els.shelfStage) return false;
+    const bookEl = els.shelfStage.querySelector('.spine-book.is-selected');
+    if (!bookEl || bookEl.dataset.id !== id) return false;
+    const sourceEl = bookEl.querySelector('.spine-front');
+    const sheet = els.detailModal.querySelector('.scroll-sheet');
+    const coverEl = els.detailCover;
+    if (!sourceEl || !sheet || !coverEl) return false;
+
+    // 先去掉滚动条再量位置，避免封面和动画起点差一截。
+    document.body.classList.add('modal-open');
+    void document.body.offsetWidth;
+    const from = sourceEl.getBoundingClientRect();
+    if (from.width < 8 || from.height < 8) return false;
+
+    els.detailModal.classList.remove('is-opening');
+    els.detailModal.classList.add('is-from-cover');
+    coverEl.style.opacity = '0';
+    els.detailModal.hidden = false;
+
+    const sheetRect = sheet.getBoundingClientRect();
+    const coverRect = coverEl.getBoundingClientRect();
+    if (coverRect.width < 8 || coverRect.height < 8 || sheetRect.width < 8) {
+      coverEl.style.opacity = '';
+      return true;
+    }
+
+    const dx = (from.left + from.width / 2) - (coverRect.left + coverRect.width / 2);
+    const dy = (from.top + from.height / 2) - (coverRect.top + coverRect.height / 2);
+    const sx = from.width / coverRect.width;
+    const sy = from.height / coverRect.height;
+    const originX = (coverRect.left + coverRect.width / 2) - sheetRect.left;
+    const originY = (coverRect.top + coverRect.height / 2) - sheetRect.top;
+    const insetTop = Math.max(0, coverRect.top - sheetRect.top);
+    const insetRight = Math.max(0, sheetRect.right - coverRect.right);
+    const insetBottom = Math.max(0, sheetRect.bottom - coverRect.bottom);
+    const insetLeft = Math.max(0, coverRect.left - sheetRect.left);
+    const clipFrom = 'inset(' + insetTop + 'px ' + insetRight + 'px ' + insetBottom + 'px ' + insetLeft + 'px)';
+
+    // 先把纸面收到这本书的封面框里，再交给动画展开，避免第一帧闪出整页。
+    sheet.style.transformOrigin = originX + 'px ' + originY + 'px';
+    sheet.style.transform = 'translate(' + dx + 'px, ' + dy + 'px) scale(' + sx + ', ' + sy + ')';
+    sheet.style.clipPath = clipFrom;
+
+    // 副本按书架封面的真实尺寸排字，第一帧才能和原封面重合，而不是先被详情封面的尺寸挤过一次。
+    const hero = sourceEl.cloneNode(true);
+    hero.classList.add('cover-flight');
+    hero.setAttribute('aria-hidden', 'true');
+    hero.style.setProperty('--turn', '1');
+    hero.style.position = 'fixed';
+    hero.style.left = from.left + 'px';
+    hero.style.top = from.top + 'px';
+    hero.style.width = from.width + 'px';
+    hero.style.height = from.height + 'px';
+    hero.style.right = 'auto';
+    hero.style.bottom = 'auto';
+    hero.style.minWidth = '0';
+    hero.style.maxWidth = 'none';
+    hero.style.margin = '0';
+    hero.style.zIndex = '160';
+    hero.style.pointerEvents = 'none';
+    hero.style.visibility = 'visible';
+    hero.style.transformOrigin = 'top left';
+    hero.style.transform = 'none';
+    const endShift = 'translate(' + (coverRect.left - from.left) + 'px, ' +
+      (coverRect.top - from.top) + 'px) scale(' + (coverRect.width / from.width) + ', ' +
+      (coverRect.height / from.height) + ')';
+    document.body.appendChild(hero);
+
+    const duration = 860;
+    const easing = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
+    // 文字等纸面张开后再出现，避免裁切边把字切成半个。关键帧写到 offset 1，结束时不会弹回。
+    const lateFade = [
+      { opacity: 0, offset: 0 },
+      { opacity: 0, offset: 0.46 },
+      { opacity: 1, offset: 0.68 },
+      { opacity: 1, offset: 1 }
+    ];
+    let anims = [];
+    try {
+      const sheetAnim = sheet.animate([
+        {
+          transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(' + sx + ', ' + sy + ')',
+          clipPath: clipFrom,
+          offset: 0
+        },
+        {
+          clipPath: 'inset(0px 0px 0px 0px)',
+          offset: 0.46
+        },
+        {
+          transform: 'translate(0px, 0px) scale(1, 1)',
+          clipPath: 'inset(0px 0px 0px 0px)',
+          offset: 1
+        }
+      ], { duration: duration, easing: easing, fill: 'both' });
+      // 封面副本跟着详情页右侧封面走，最后再换成详情里的横排封面。
+      const heroMove = hero.animate([
+        { transform: 'translate(0px, 0px) scale(1, 1)' },
+        { transform: endShift }
+      ], { duration: duration, easing: easing, fill: 'both' });
+      const heroFade = hero.animate([
+        { opacity: 1, offset: 0 },
+        { opacity: 1, offset: 0.92 },
+        { opacity: 0, offset: 1 }
+      ], { duration: duration, easing: easing, fill: 'both' });
+      const coverFade = coverEl.animate([
+        { opacity: 0, offset: 0 },
+        { opacity: 0, offset: 0.92 },
+        { opacity: 1, offset: 1 }
+      ], { duration: duration, easing: easing, fill: 'both' });
+      anims = [sheetAnim, heroMove, heroFade, coverFade];
+      sheet.querySelectorAll('.scroll-toolbar, .detail-main, .detail-form, .scroll-rod').forEach(function (part) {
+        anims.push(part.animate(lateFade, { duration: duration, easing: easing, fill: 'both' }));
+      });
+    } catch (err) {
+      hero.remove();
+      coverEl.style.opacity = '';
+      sheet.style.transform = '';
+      sheet.style.clipPath = '';
+      sheet.style.transformOrigin = '';
+      return true;
+    }
+
+    const token = {};
+    detailFlight = { token: token, anims: anims, hero: hero };
+    Promise.all(anims.map(function (anim) { return anim.finished; })).then(function () {
+      if (!detailFlight || detailFlight.token !== token) return;
+      endDetailFlight();
+    }).catch(function () { /* 中途合上时 finished 会被取消 */ });
+    return true;
+  }
+
   function openDetail(id) {
     // 快照当前筛选/排序后的列表顺序，供上一本 / 下一本导航
     detailListIds = getFilteredBooks().map(b => b.id);
@@ -2458,7 +2621,10 @@
     els.detailNotesInput.value = book.notes || '';
     setMarkdownMode('edit');
     updateDetailNav();
-    els.detailModal.classList.remove('is-opening');
+    // 已经打开时只换内容。上一本 / 下一本不要再从书架封面飞一次，也不要重新横向拉开。
+    if (!els.detailModal.hidden) return;
+    if (!prefersReducedMotion() && playCoverToDetail(id)) return;
+    els.detailModal.classList.remove('is-opening', 'is-from-cover');
     void els.detailModal.offsetWidth;
     els.detailModal.classList.add('is-opening');
     els.detailModal.hidden = false;
@@ -2479,6 +2645,7 @@
   }
 
   function closeDetail() {
+    stopDetailFlight();
     animateCloseOverlay(els.detailModal);
     detailBookId = null;
   }
