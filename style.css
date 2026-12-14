@@ -138,6 +138,18 @@ button { font-family: inherit; }
 }
 ::-webkit-scrollbar-track { background: transparent; }
 
+/* 桌面端只藏页面滚动条的外观。滚轮和键盘仍可滚动，画廊内容高出窗口时也一样。 */
+@media (min-width: 641px) {
+  html {
+    scrollbar-width: none;
+  }
+  html::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
 /* ---------- 顶部栏 ---------- */
 .app-header {
   position: sticky;
@@ -1734,7 +1746,8 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
      停稳后再用 visibility 拆掉图层，防止透明面还留一条像素边。 */
   opacity: clamp(0, calc((var(--turn) - 0.38) * 1000), 1);
   visibility: hidden;
-  box-shadow: 0 16px 28px rgba(0, 0, 0, 0.28);
+  /* 不投影。铺开的灰影会在浅色底上变成一块透明台子。 */
+  box-shadow: none;
   transition: visibility 0s linear 0.48s;
 }
 .spine-book.is-selected .spine-front {
