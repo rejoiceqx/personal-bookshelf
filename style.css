@@ -1854,7 +1854,7 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
 }
 .empty-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
 
-/* 手卷详情：横排，桌面一屏，纸面本身不出现滚动条 */
+/* 手卷详情：横排，桌面铺满窗口，纸面本身不出现滚动条 */
 #detailModal {
   padding: 16px 24px;
   overflow: hidden;
@@ -2116,6 +2116,70 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
 .scroll-paper .detail-progress-edit,
 .scroll-paper .detail-notes {
   border-top: none;
+}
+
+/* 桌面：详情铺满窗口，封面仍在右侧，按剩余高度放大。窄屏保持原来的居中纸面。 */
+@media (min-width: 641px) {
+  #detailModal {
+    --detail-cover-w: min(38vw, 540px, calc((100vh - 136px) * 2 / 3));
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+  }
+  /* is-from-cover 里原来的 position:relative 只为压住遮罩，这里改成铺满窗口，仍留在遮罩上面。 */
+  #detailModal .scroll-sheet,
+  #detailModal.is-from-cover .scroll-sheet {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+  }
+  #detailModal .scroll-paper {
+    position: relative;
+    height: 100%;
+    min-height: 0;
+  }
+  /* 木轴圆头会在窗口四角露出底色，铺满时改成直角贴边。 */
+  #detailModal .scroll-rod {
+    border-radius: 0;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  }
+  #detailModal .scroll-toolbar {
+    position: relative;
+    z-index: 2;
+  }
+  #detailModal .detail-stage {
+    grid-template-columns: minmax(0, 1fr);
+    margin-right: calc(var(--detail-cover-w) + 72px);
+    padding: 8px 8px 0 32px;
+  }
+  #detailModal .detail-form {
+    margin-right: calc(var(--detail-cover-w) + 72px);
+    padding-left: 32px;
+    padding-right: 8px;
+  }
+  #detailModal .scroll-cover {
+    position: absolute;
+    z-index: 1;
+    right: 36px;
+    top: 50%;
+    width: var(--detail-cover-w);
+    height: auto;
+    aspect-ratio: 2 / 3;
+    margin: 0;
+    transform: translateY(-50%);
+  }
+  #detailModal .scroll-cover img,
+  #detailModal .scroll-cover-plain,
+  #detailModal .detail-cover-placeholder {
+    width: 100%;
+    height: 100%;
+  }
+  #detailModal .scroll-cover-plain span { font-size: 42px; }
+  #detailModal .scroll-cover-plain small { font-size: 18px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
