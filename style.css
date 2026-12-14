@@ -1547,15 +1547,12 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
 
 /* ============================================================
    书脊书架（第一版）
-   字体、卷轴纸色、木架色集中在下面的变量里。
+   字体、卷轴纸色集中在下面的变量里。
    占位封面的纯色在 app.js 的 SHELF_LOOK.covers。
    不随朝代改背景，页面底色仍用原来的主题。
    ============================================================ */
 :root {
   --font-display: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", serif;
-  --shelf-wood-top: #b08a56;
-  --shelf-wood-mid: #6e4b2e;
-  --shelf-wood-bot: #3a2616;
   --scroll-paper: #f3e6cf;
   --scroll-ink: #2b2218;
   --scroll-muted: #7c6b58;
@@ -1633,16 +1630,19 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 12px;
-  min-height: 360px;
-  padding: 28px 78px 0;
+  gap: 14px;
+  min-height: 380px;
+  padding: 48px 24px 12px 24px;
   overflow-x: auto;
-  perspective: 1200px;
+  touch-action: pan-y;
+}
+.shelf-nav-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 4px 0;
 }
 .shelf-nav {
-  position: absolute;
-  top: 42%;
-  z-index: 3;
   width: 42px;
   height: 42px;
   border-radius: 50%;
@@ -1654,9 +1654,10 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   cursor: pointer;
   font-family: Georgia, serif;
 }
-.shelf-nav-prev { left: 8px; }
-.shelf-nav-next { right: 8px; }
 .shelf-nav:hover { border-color: var(--gold); color: var(--gold); }
+.shelf-stage.is-dragging,
+.shelf-stage.is-dragging .spine-book { cursor: grabbing; }
+.shelf-stage.is-dragging .book-pivot { transition-duration: 0.4s; }
 
 .spine-book {
   appearance: none;
@@ -1664,52 +1665,77 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   border: 0;
   padding: 0;
   margin: 0;
-  width: 48px;
+  width: 52px;
   height: var(--book-h, 300px);
   flex: none;
   background: transparent;
   color: #f6efe4;
   cursor: pointer;
   position: relative;
-  transition: width 0.5s cubic-bezier(.2, .7, .2, 1), height 0.5s cubic-bezier(.2, .7, .2, 1), margin 0.5s;
+  perspective: 900px;
+  overflow: visible;
+  transition: width 0.55s cubic-bezier(.2, .7, .2, 1), height 0.55s cubic-bezier(.2, .7, .2, 1), margin 0.55s;
 }
-.spine-skin {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  background: var(--spine, #5c3a3a);
+/* 书绕左侧书脊转动：平时书脊朝向读者，选中后封面转过来。悬停只上移，不改朝向。 */
+.book-pivot,
+.book-pivot * { pointer-events: none; }
+.book-pivot {
   position: relative;
-  overflow: hidden;
-  transform: perspective(1100px) rotateY(16deg);
-  transform-origin: center bottom;
-  transition: transform 0.5s cubic-bezier(.2, .7, .2, 1), box-shadow 0.5s;
-  box-shadow:
-    inset -12px 0 16px rgba(0, 0, 0, 0.28),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-    8px 14px 18px rgba(0, 0, 0, 0.32);
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform-origin: left center;
+  transform: rotateY(-87deg);
+  transition: transform 0.55s cubic-bezier(.2, .65, .2, 1);
+}
+.spine-book:hover .book-pivot {
+  transform: translateY(-18px) rotateY(-87deg);
 }
 .spine-book.is-selected {
   width: 176px;
   height: 252px;
-  margin: 0 16px;
+  margin: 0 18px;
   z-index: 2;
 }
-.spine-book.is-selected .spine-skin {
-  transform: perspective(1100px) rotateY(0deg) translateY(-16px);
-  box-shadow:
-    0 22px 40px rgba(0, 0, 0, 0.4),
-    0 0 0 1px rgba(201, 162, 75, 0.55);
+.spine-book.is-selected .book-pivot {
+  transform: translateY(-8px) rotateY(0deg);
+}
+.spine-book.is-selected:hover .book-pivot {
+  transform: translateY(-26px) rotateY(0deg);
+}
+.shelf-stage.is-dragging .spine-book:hover .book-pivot {
+  transform: rotateY(-87deg);
+}
+.shelf-stage.is-dragging .spine-book.is-selected .book-pivot,
+.shelf-stage.is-dragging .spine-book.is-selected:hover .book-pivot {
+  transform: translateY(-8px) rotateY(0deg);
+}
+.spine-front {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  box-shadow: 0 16px 28px rgba(0, 0, 0, 0.28);
 }
 .spine-copy {
   position: absolute;
-  inset: 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 46px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
   padding: 16px 0 12px;
-  transition: opacity 0.22s ease;
+  background: var(--spine, #5c3a3a);
+  transform-origin: left center;
+  transform: rotateY(90deg);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  box-shadow: inset -8px 0 12px rgba(0, 0, 0, 0.22);
 }
 .spine-title,
 .spine-author,
@@ -1733,15 +1759,6 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
   font-size: 12px;
   opacity: 0.78;
 }
-.spine-book.is-selected .spine-copy { opacity: 0; }
-.spine-front {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  display: flex;
-  transition: opacity 0.35s ease 0.08s;
-}
-.spine-book.is-selected .spine-front { opacity: 1; }
 .spine-front-plain {
   width: 100%;
   flex-direction: column;
@@ -1780,14 +1797,7 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
 .spine-book.is-selected .spine-pick { opacity: 0; }
 .spine-book.is-picked.is-selected .spine-pick { opacity: 1; }
 
-.shelf-plank {
-  height: 18px;
-  margin: 0 56px;
-  border-radius: 2px 2px 8px 8px;
-  background: linear-gradient(180deg, var(--shelf-wood-top), var(--shelf-wood-mid) 46%, var(--shelf-wood-bot));
-  box-shadow: 0 14px 22px rgba(0, 0, 0, 0.38);
-}
-.shelf-caption { text-align: center; padding: 22px 16px 0; }
+.shelf-caption { text-align: center; padding: 16px 16px 0; }
 .shelf-caption-title {
   margin: 0;
   font-family: var(--font-display);
@@ -1993,7 +2003,7 @@ body.batch-mode .card:not(.selected) { opacity: 0.55; }
 
 @media (prefers-reduced-motion: reduce) {
   .spine-book,
-  .spine-skin,
+  .book-pivot,
   .spine-front,
   .spine-copy,
   .scroll-sheet { transition: none; animation: none; }

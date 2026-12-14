@@ -1421,14 +1421,14 @@
     const picked = batchMode && selectedIds.has(book.id);
     return '<button class="spine-book' + (picked ? ' is-picked' : '') + '" type="button" data-id="' +
       book.id + '" style="--spine:' + tone.spine + ';--book-h:' + spineHeight(title) + 'px">' +
-      '<span class="spine-skin">' +
+      '<span class="book-pivot">' +
+        shelfFrontHtml(book) +
         '<span class="spine-copy">' +
           '<span class="spine-title">' + escapeHtml(title) + '</span>' +
           '<span class="spine-author">' + escapeHtml(book.author || '佚名') + '</span>' +
+          (book.status === 'read' ? '<span class="spine-read" title="已读完">读</span>' : '') +
+          (batchMode ? '<span class="spine-pick">✓</span>' : '') +
         '</span>' +
-        shelfFrontHtml(book) +
-        (book.status === 'read' ? '<span class="spine-read" title="已读完">读</span>' : '') +
-        (batchMode ? '<span class="spine-pick">✓</span>' : '') +
       '</span>' +
       '</button>';
   }
@@ -1465,7 +1465,8 @@
     }
   }
 
-  function updateShelfSelection() {
+  function updateShelfSelection(opts) {
+    const scroll = !opts || opts.scroll !== false;
     const nodes = els.shelfStage.querySelectorAll('.spine-book');
     nodes.forEach(el => {
       const on = el.dataset.id === shelfFocusId;
@@ -1475,6 +1476,7 @@
     const cap = els.shelfStage.querySelector('.shelf-caption');
     const book = books.find(b => b.id === shelfFocusId);
     if (cap) cap.innerHTML = shelfCaptionHtml(book);
+    if (!scroll) return;
     const sel = els.shelfStage.querySelector('.spine-book.is-selected');
     const row = sel && sel.parentElement;
     if (sel && row && row.scrollTo) {
@@ -1495,11 +1497,12 @@
     const book = books.find(b => b.id === shelfFocusId);
     els.shelfStage.innerHTML =
       '<div class="shelf-scene">' +
-        '<button class="shelf-nav shelf-nav-prev" type="button" data-shelf-action="prev" aria-label="上一本">‹</button>' +
         '<div class="shelf-row">' + list.map(shelfBookHtml).join('') + '</div>' +
+      '</div>' +
+      '<div class="shelf-nav-row">' +
+        '<button class="shelf-nav shelf-nav-prev" type="button" data-shelf-action="prev" aria-label="上一本">‹</button>' +
         '<button class="shelf-nav shelf-nav-next" type="button" data-shelf-action="next" aria-label="下一本">›</button>' +
       '</div>' +
-      '<div class="shelf-plank" aria-hidden="true"></div>' +
       '<div class="shelf-caption">' + shelfCaptionHtml(book) + '</div>' +
       '<p class="shelf-hint">点书脊把封面转过来，再点一次展开。方向键换书，Enter 打开。</p>';
     const motion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2785,7 +2788,70 @@
     if (sel) sel.focus();
   }
 
+  // 在书脊上按住左键左右拖，按距离换选中的书。拖动不当成点击，避免松手时把书打开。
+  const SHELF_DRAG_THRESHOLD = 8;
+  const SHELF_DRAG_STEP = 46;
+  let shelfDrag = null;
+  let shelfSuppressClick = false;
+
+  function endShelfDrag(e) {
+    if (!shelfDrag || (e && e.pointerId !== shelfDrag.pointerId)) return;
+    const moved = shelfDrag.moved;
+    shelfDrag = null;
+    els.shelfStage.classList.remove('is-dragging');
+    if (moved) {
+      shelfSuppressClick = true;
+      // 点击事件紧跟在 pointerup 之后；若没产生点击，下一拍清掉，避免误伤下一次操作
+      setTimeout(() => { shelfSuppressClick = false; }, 0);
+      updateShelfSelection();
+    }
+  }
+
+  function onShelfPointerMove(e) {
+    if (!shelfDrag || e.pointerId !== shelfDrag.pointerId) return;
+    const dx = e.clientX - shelfDrag.startX;
+    if (!shelfDrag.moved) {
+      if (Math.abs(dx) < SHELF_DRAG_THRESHOLD) return;
+      shelfDrag.moved = true;
+      els.shelfStage.classList.add('is-dragging');
+    }
+    const list = getFilteredBooks();
+    if (!list.length) return;
+    const steps = Math.round(dx / SHELF_DRAG_STEP);
+    const index = Math.max(0, Math.min(list.length - 1, shelfDrag.startIndex + steps));
+    if (list[index].id === shelfFocusId) return;
+    shelfFocusId = list[index].id;
+    updateShelfSelection({ scroll: false });
+  }
+
+  function onShelfPointerUp(e) {
+    window.removeEventListener('pointermove', onShelfPointerMove);
+    window.removeEventListener('pointerup', onShelfPointerUp);
+    window.removeEventListener('pointercancel', onShelfPointerUp);
+    endShelfDrag(e);
+  }
+
+  // 不在书架上做指针捕获，否则松手时的点击目标会变成整块书架，点封面就打不开了。
+  els.shelfStage.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    if (els.shelfStage.hidden) return;
+    if (e.target.closest('[data-shelf-action], .shelf-nav-row, .shelf-caption, .shelf-hint')) return;
+    if (!e.target.closest('.shelf-row')) return;
+    if (shelfDrag) return;
+    const list = getFilteredBooks();
+    const startIndex = Math.max(0, list.findIndex(b => b.id === shelfFocusId));
+    shelfDrag = { pointerId: e.pointerId, startX: e.clientX, startIndex: startIndex, moved: false };
+    window.addEventListener('pointermove', onShelfPointerMove);
+    window.addEventListener('pointerup', onShelfPointerUp);
+    window.addEventListener('pointercancel', onShelfPointerUp);
+  });
+
   els.shelfStage.addEventListener('click', e => {
+    if (shelfSuppressClick) {
+      shelfSuppressClick = false;
+      e.preventDefault();
+      return;
+    }
     const actionBtn = e.target.closest('[data-shelf-action]');
     if (actionBtn) {
       const action = actionBtn.dataset.shelfAction;
